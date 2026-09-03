@@ -32,12 +32,7 @@ from runtime import validators as V
 from runtime.contracts import YAML_ROUTE_FIELDS, YAML_ROUTE_REQUIRED_FIELDS, yaml_route_summary
 from runtime.execution_plan import (
     RUN_ID_PATTERN,
-    claim_planned_run,
-    execution_plan_key,
-    load_or_create_execution_plan,
     new_run_id,
-    release_execution_plan,
-    wait_for_run_result,
 )
 from runtime.input_snapshot import (
     collect_input_files,
@@ -141,7 +136,13 @@ def public_result(result, run_dir, *, stage_results=None, attempts=None):
             f"[COORDINATOR][NEED_REPAIR] run_id={decision['run_id']} attempt={decision['attempt']}",
             file=sys.stderr,
         )
-        return decision
+        # 保留 Coordinator 的 NEED_REPAIR 外层协议，同时携带规范业务结果。
+        return {
+            **decision,
+            "next_action": R.NextAction.NEED_REPAIR,
+            "run_status": str(result.get("status") or "ERROR"),
+            "result": result,
+        }
     return result
 
 
@@ -278,7 +279,7 @@ def load_parent_run_context(run_root, parent_run_id):
     }
 
 
-class Runner:
+class PipelineRunner:
     def __init__(self, args):
         self.args = args
         self.skill_dir = SKILL_DIR
@@ -658,7 +659,7 @@ class Runner:
 
     def load_qc_results(self):
         if not hasattr(self, "qc_results"):
-            # QC 是本次 Runner 的内存状态；直接调用 Stage 的轻量场景
+            # QC 是本次 Pipeline 的内存状态；直接调用 Stage 的轻量场景
             # 从空契约开始，不为组装结果回读文件。
             self.qc_results = Q.empty_results()
         return self.qc_results
@@ -1514,7 +1515,7 @@ class Runner:
     def stage_2_integrate(self):
         standardized_inputs = self.standardized_paths_from_results()
         memory_inputs = list(getattr(self, "standardized_frames", {}).values())
-        # 所有权先从 Runner 移出；Stage 2 的 load_inputs 会在 concat 后继续清空列表。
+        # 所有权先从 Pipeline 移出；Stage 2 的 load_inputs 会在 concat 后继续清空列表。
         if hasattr(self, "standardized_frames"):
             self.standardized_frames.clear()
         memory_paths = {os.path.abspath(str(item["path"])) for item in memory_inputs}
@@ -1656,7 +1657,7 @@ class Runner:
         return handlers[stage_id]()
 
     def stage_handler_name(self, stage_id):
-        return f"Runner.{stage_id}"
+        return f"PipelineRunner.{stage_id}"
 
     def validate_stage(self, stage_id):
         work = self.work_dir()
@@ -2009,3 +2010,5 @@ class Runner:
             return self._pipeline_execution_result(1, exc)
 
 
+# 临时兼容历史导入；新代码统一使用 PipelineRunner。
+Runner = PipelineRunner

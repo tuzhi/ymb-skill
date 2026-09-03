@@ -262,4 +262,10 @@ def build_standardization_result(
         business_summary=_business_summary(integration, balance, tagging),
         dataset=StandardizationDatasetDTO.from_mapping(dataset),
         deliverable=dict(execution.deliverable or {}),
+        parent_run_id=execution.parent_run_id,
+        reason_code=str(run_result.get("reason_code") or ""),
+        artifact_refs=tuple(str(item) for item in run_result.get("artifact_refs") or ()),
+        context_ref=str(run_result.get("context_ref") or ""),
+        contract_version=int(run_result.get("contract_version") or 1),
+        error=execution.error,
     )

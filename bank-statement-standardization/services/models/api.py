@@ -64,6 +64,12 @@ class StandardizationResult:
     business_summary: Mapping[str, Any]
     dataset: StandardizationDatasetDTO
     deliverable: Mapping[str, Any]
+    parent_run_id: str = ""
+    reason_code: str = ""
+    artifact_refs: tuple[str, ...] = ()
+    context_ref: str = ""
+    contract_version: int = 1
+    error: str | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.dataset, StandardizationDatasetDTO):

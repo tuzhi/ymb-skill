@@ -10,6 +10,7 @@ import tempfile
 
 
 PIPELINE_RESULT_FILENAME = "pipeline_result.json"
+CLI_RESULT_FILENAME = "cli_result.json"
 
 
 def atomic_write_json(path: str | os.PathLike[str], value: Mapping[str, Any]) -> None:

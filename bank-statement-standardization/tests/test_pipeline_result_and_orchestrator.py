@@ -20,6 +20,7 @@ spec.loader.exec_module(orchestrator)
 from runtime import runner as runner_runtime  # noqa: E402
 from runtime import result_store as result_store  # noqa: E402
 from runtime.models import PipelineExecutionResult, RunResult  # noqa: E402
+from services.result_mapper import build_standardization_result  # noqa: E402
 
 
 def stored_pipeline(runner):
@@ -44,7 +45,7 @@ def runner_args(run_root, folder, *, client, client_arg_provided=False, parent_r
 
 
 class PipelineResultAndOrchestratorTest(unittest.TestCase):
-    def test_cli_uses_runner_memory_result_without_reading_run_result_file(self):
+    def test_cli_uses_service_result_without_reading_run_result_file(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             source = root / "input"
@@ -70,12 +71,7 @@ class PipelineResultAndOrchestratorTest(unittest.TestCase):
                     "reason_code": "",
                 },
             )
-            runner = SimpleNamespace(
-                run_id=run_id,
-                run_dir=str(root / "runs" / run_id),
-                pipeline_result_path=str(root / "runs" / run_id / "pipeline_result.json"),
-                execute=Mock(return_value=execution),
-            )
+            service_result = build_standardization_result(execution, "rules-v1")
             stdout = io.StringIO()
             with (
                 patch.object(
@@ -86,9 +82,13 @@ class PipelineResultAndOrchestratorTest(unittest.TestCase):
                 patch.object(
                     orchestrator._execution_plan,
                     "claim_planned_run",
-                    return_value=(runner.run_dir, True),
+                    return_value=(str(root / "runs" / run_id), True),
                 ),
-                patch.object(orchestrator._runner_runtime, "Runner", return_value=runner),
+                patch.object(
+                    orchestrator,
+                    "_service_result",
+                    return_value=service_result,
+                ) as execute,
                 patch.object(
                     orchestrator._execution_plan,
                     "release_execution_plan",
@@ -105,6 +105,7 @@ class PipelineResultAndOrchestratorTest(unittest.TestCase):
 
             self.assertEqual(exit_code, 0)
             self.assertEqual(json.loads(stdout.getvalue())["next_action"], "DELIVER")
+            execute.assert_called_once()
             release.assert_called_once_with(
                 str(root / "runs"),
                 "plan-key",
@@ -274,7 +275,12 @@ class PipelineResultAndOrchestratorTest(unittest.TestCase):
 
             runner.run_pipeline_stages = fail_stage_1
             execution = runner.execute()
-            summary = execution.to_summary_dict()
+            summary = {
+                **execution.run_result,
+                "status": execution.status,
+                "stages": execution.stages,
+                "file_results": execution.file_results,
+            }
 
             self.assertEqual(execution.exit_code, 1)
             self.assertEqual(summary["next_action"], "NEED_REPAIR")
@@ -294,6 +300,9 @@ class PipelineResultAndOrchestratorTest(unittest.TestCase):
                 attempts=runner.pipeline_state.get("attempts") or {},
             )
             self.assertEqual(public["status"], "NEED_REPAIR")
+            self.assertEqual(public["next_action"], "NEED_REPAIR")
+            self.assertEqual(public["run_status"], "ERROR")
+            self.assertEqual(public["result"]["status"], "ERROR")
             self.assertEqual(public["role"], "repair")
             self.assertEqual(public["action"]["operation"], "submit")
             self.assertEqual(public["request"]["failed_files"][0]["file_id"], file_id)
@@ -627,7 +636,6 @@ class PipelineResultAndOrchestratorTest(unittest.TestCase):
             )
 
             execution = runner.execute()
-            summary = execution.to_summary_dict()
 
             self.assertIsInstance(
                 execution,
@@ -637,13 +645,8 @@ class PipelineResultAndOrchestratorTest(unittest.TestCase):
             self.assertEqual(execution.status, "ERROR")
             self.assertEqual(execution.error, "阶段二测试失败")
             self.assertEqual(execution.run_result["next_action"], "REPORT_ERROR")
-            self.assertEqual(summary["next_action"], "REPORT_ERROR")
-            self.assertEqual(summary["stages"]["stage_1_standardize"]["status"], "DONE")
-            self.assertEqual(summary["stages"]["stage_2_integrate"]["status"], "ERROR")
-            self.assertEqual(summary["error"], "阶段二测试失败")
-            self.assertNotIn("dataset", summary)
-            self.assertNotIn("integration_report", summary)
-            json.dumps(summary, ensure_ascii=False)
+            self.assertEqual(execution.stages["stage_1_standardize"]["status"], "DONE")
+            self.assertEqual(execution.stages["stage_2_integrate"]["status"], "ERROR")
 
     def test_execution_result_uses_runner_memory_for_stage_and_qc_results(self):
         with tempfile.TemporaryDirectory() as tmp:

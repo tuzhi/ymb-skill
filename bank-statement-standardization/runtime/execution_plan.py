@@ -12,7 +12,7 @@ import re
 import time
 import uuid
 
-from .models.run_result import CONTRACT_VERSION, NextAction, RunResult
+from .models.run_result import CONTRACT_VERSION, NextAction
 from . import result_store as RS
 
 
@@ -96,11 +96,12 @@ def claim_planned_run(run_root, run_id):
 def wait_for_run_result(run_dir, timeout_seconds, poll_seconds=0.25):
     deadline = time.monotonic() + max(0.0, float(timeout_seconds))
     root = Path(run_dir)
-    result_path = root / RS.PIPELINE_RESULT_FILENAME
+    result_path = root / RS.CLI_RESULT_FILENAME
     while time.monotonic() <= deadline:
         if result_path.is_file():
-            pipeline_result = RS.load_pipeline_result(root)
-            result = RunResult.from_pipeline_result(pipeline_result).to_dict()
+            result = RS.read_json(result_path, {})
+            if not isinstance(result, dict):
+                raise ValueError(f"{RS.CLI_RESULT_FILENAME} 必须是 object")
         else:
             result = {}
         if result and result.get("next_action") != NextAction.EXECUTE_PIPELINE:
@@ -118,3 +119,14 @@ def release_execution_plan(run_root, plan_key, run_id):
     plan = _read_json(plan_path, {})
     if plan and plan.get("run_id") == run_id:
         plan_path.unlink()
+
+
+def complete_execution_plan(run_root, plan_key, run_id, result):
+    """原子发布 attach 结果，并始终释放当前执行计划。"""
+    try:
+        RS.atomic_write_json(
+            _run_root(run_root) / run_id / RS.CLI_RESULT_FILENAME,
+            result,
+        )
+    finally:
+        release_execution_plan(run_root, plan_key, run_id)

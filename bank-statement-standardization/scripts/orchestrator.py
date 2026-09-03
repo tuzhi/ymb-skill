@@ -17,7 +17,54 @@ if SKILL_DIR not in sys.path:
 
 from runtime.models import run_result as _run_result  # noqa: E402
 from runtime import execution_plan as _execution_plan  # noqa: E402
+from runtime import failure_policy as _failure_policy  # noqa: E402
 from runtime import runner as _runner_runtime  # noqa: E402
+from services.statement_service import (  # noqa: E402
+    NoProcessableInputError,
+    ServiceExecutionOptions,
+    StatementService,
+)
+from services.yaml_rule_service import YamlRuleService  # noqa: E402
+from ymb_standardization_core.readers.routing.rule_loader import (  # noqa: E402
+    load_routing_rules_snapshot,
+)
+
+
+def _routing_rules(args):
+    path_value = str(args.routing_rules_snapshot or "").strip()
+    if not path_value:
+        return load_routing_rules_snapshot()
+    return YamlRuleService.load_file(path_value, args.routing_rules_sha256)
+
+
+def _service_result(args, source, run_root):
+    """把 CLI 输入适配到唯一的 StatementService 业务出口。"""
+    with StatementService.temporary(run_root) as service:
+        return service.execute_folder(
+            source,
+            client_name=None if args.parent_run_id else args.client,
+            rules=_routing_rules(args),
+            parent_run_id=args.parent_run_id,
+            execution_options=ServiceExecutionOptions(
+                run_id=args.run_id,
+                error_bundle_mode=args.error_bundle_mode,
+                account_type=args.account_type,
+                file_sleep_seconds=args.file_sleep_seconds,
+                verbose=args.verbose,
+            ),
+        )
+
+
+def _cli_result(result):
+    """在 CLI 边界裁剪 SDK 结果，不产生第二套业务状态。"""
+    value = result.to_summary_dict()
+    value["client_name"] = str(result.client.get("client_name") or "")
+    value["rule_version"] = str(result.rule_snapshot.get("version") or "")
+    value["qc"] = value.pop("qc_client")
+    value["exit_code"] = 0 if result.status == "DONE" else 1
+    for key in ("client", "rule_snapshot", "business_summary"):
+        value.pop(key)
+    return value
 
 
 def main(argv=None):
@@ -35,7 +82,6 @@ def main(argv=None):
         help="阶段一相邻原始文件之间的暂停秒数；默认不暂停",
     )
     parser.add_argument("--parent-run-id", help="可选：AI 兜底修复后重跑时，记录关联的上一轮失败 run_id")
-    parser.add_argument("--rerun-reason", help="可选：重跑原因，例如 ai_repair_after_stage_1_failure")
     parser.add_argument(
         "--error-bundle-mode",
         choices=["none", "full", "safe"],
@@ -47,8 +93,6 @@ def main(argv=None):
         action="store_true",
         help="诊断模式：输出阶段事件并持久化 events/receipts",
     )
-    parser.add_argument("--password-attempt-increment", type=int, default=0, help=argparse.SUPPRESS)
-    parser.add_argument("--ai-repair-attempt-increment", type=int, default=0, help=argparse.SUPPRESS)
     parser.add_argument("--routing-rules-snapshot", help=argparse.SUPPRESS)
     parser.add_argument("--routing-rules-sha256", help=argparse.SUPPRESS)
     parser.add_argument("--run-id", help=argparse.SUPPRESS)
@@ -60,15 +104,14 @@ def main(argv=None):
     if input_result:
         print(json.dumps(input_result, ensure_ascii=False, separators=(",", ":")))
         return 0
-    args.folder = source
-    args.client_arg_provided = bool(args.client)
+    run_root = _runner_runtime.resolve_run_root(args.run_root)
     if not args.client:
-        args.client = os.path.basename(os.path.abspath(args.folder).rstrip(os.sep)) or "未命名客户"
+        args.client = os.path.basename(source.rstrip(os.sep)) or "未命名客户"
     if not args.run_id:
         try:
             args.run_id, args.execution_plan_key = _execution_plan.load_or_create_execution_plan(
-                args.folder,
-                args.run_root,
+                source,
+                run_root,
             )
         except RuntimeError as exc:
             result = _runner_runtime.entry_result(
@@ -80,7 +123,7 @@ def main(argv=None):
             )
             print(json.dumps(result, ensure_ascii=False, separators=(",", ":")))
             return 0
-    run_dir, claimed = _execution_plan.claim_planned_run(args.run_root, args.run_id)
+    run_dir, claimed = _execution_plan.claim_planned_run(run_root, args.run_id)
     if not claimed:
         result = _execution_plan.wait_for_run_result(run_dir, args.attach_timeout_seconds)
         if not result:
@@ -98,25 +141,34 @@ def main(argv=None):
         print(json.dumps(public, ensure_ascii=False, separators=(",", ":")))
         return _runner_runtime.protocol_exit_status(public)
 
-    runner = _runner_runtime.Runner(args)
-    execution = runner.execute()
-    result = execution.to_summary_dict()
-    _execution_plan.release_execution_plan(
-        args.run_root,
-        args.execution_plan_key,
-        runner.run_id,
+    try:
+        service_result = _service_result(args, source, run_root)
+        if service_result.run_id != args.run_id:
+            raise RuntimeError("StatementService 返回的 run_id 与执行计划不一致")
+        result = _cli_result(service_result)
+    except NoProcessableInputError as exc:
+        decision = _failure_policy.classify_failure("stage_1_standardize", exc)
+        result = _runner_runtime.entry_result(decision)
+        result.update({
+            "run_id": args.run_id,
+            "client_name": args.client,
+            "exit_code": 1,
+            "error": str(exc),
+        })
+    except Exception:
+        _execution_plan.release_execution_plan(
+            run_root, args.execution_plan_key, args.run_id
+        )
+        raise
+    _execution_plan.complete_execution_plan(
+        run_root, args.execution_plan_key, args.run_id, result
     )
-    result_run_dir = getattr(runner, "run_dir", None)
-    if not result_run_dir:
-        result_run_dir = os.path.dirname(runner.pipeline_result_path)
-    public = _runner_runtime.public_result(
-        result,
-        result_run_dir,
-        stage_results=execution.file_results,
-        attempts=(getattr(runner, "pipeline_state", {}) or {}).get("attempts") or {},
-    )
+    public = _runner_runtime.public_result(result, run_dir)
     print(json.dumps(public, ensure_ascii=False, separators=(",", ":")))
-    return _runner_runtime.protocol_exit_status(public, execution.exit_code)
+    return _runner_runtime.protocol_exit_status(
+        public,
+        int(result.get("exit_code", 1)),
+    )
 
 
 if __name__ == "__main__":

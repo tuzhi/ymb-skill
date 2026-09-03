@@ -20,6 +20,27 @@ def load_module():
 
 
 class AuditTestdataSupportTests(unittest.TestCase):
+    def test_new_record_passes_file_hint_password_to_metadata_check(self):
+        module = load_module()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            statement = root / "客户A" / "加密流水.pdf"
+            statement.parent.mkdir()
+            statement.write_bytes(b"%PDF")
+            (statement.parent / "_file_hints.yaml").write_text(
+                'file_info:\n  "加密流水.pdf":\n    open_password: "secret"\n',
+                encoding="utf-8",
+            )
+            captured = []
+            module.metadata_checks = lambda path, open_password=None: (
+                captured.append(open_password)
+                or {"创建时间≈修改时间": "是", "创建人=修改人": "是"}
+            )
+
+            module._new_record_and_baseline(statement, root, "2026-09-03")
+
+            self.assertEqual(captured, ["secret"])
+
     def test_build_outputs_uses_stage_result_route_when_mapping_json_is_not_persisted(self):
         module = load_module()
         fingerprint = {"identity": {"any": ["测试银行"]}}

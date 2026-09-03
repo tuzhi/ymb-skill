@@ -8,10 +8,27 @@ SKILL_ROOT = Path(__file__).resolve().parents[1]
 if str(SKILL_ROOT) not in sys.path:
     sys.path.insert(0, str(SKILL_ROOT))
 
-from runtime.input_hints import consume_file_password_hints  # noqa: E402
+from runtime.input_hints import (  # noqa: E402
+    consume_file_password_hints,
+    password_hint_for_path,
+)
 
 
 class InputHintsTest(unittest.TestCase):
+    def test_qa_password_lookup_does_not_remove_hints(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            statement = root / "流水.pdf"
+            statement.write_bytes(b"%PDF")
+            hints = root / "_file_hints.yaml"
+            hints.write_text(
+                'file_info:\n  "流水.pdf":\n    open_password: "123456"\n',
+                encoding="utf-8",
+            )
+
+            self.assertEqual(password_hint_for_path(statement), "123456")
+            self.assertTrue(hints.is_file())
+
     def test_historical_yaml_becomes_memory_password_and_is_removed(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

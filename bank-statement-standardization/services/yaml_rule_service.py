@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
+from pathlib import Path
+
 from ymb_standardization_core.readers.routing.rule_loader import (
     RoutingRulesSnapshot,
     build_routing_rules_snapshot,
@@ -31,6 +34,19 @@ class YamlRuleService:
         if not isinstance(yaml_content, str) or not yaml_content.strip():
             raise ValueError("yaml_content 不能为空")
         return build_routing_rules_snapshot(yaml_content)
+
+    @classmethod
+    def load_file(
+        cls,
+        path: str | Path,
+        expected_sha256: str = "",
+    ) -> RoutingRulesSnapshot:
+        """读取并校验调用方固定的规则文件。"""
+        raw = Path(path).expanduser().resolve().read_bytes()
+        expected = str(expected_sha256 or "").removeprefix("sha256:")
+        if expected and hashlib.sha256(raw).hexdigest() != expected:
+            raise ValueError("routing rules snapshot sha256 不一致")
+        return cls.deserialize(raw.decode("utf-8"))
 
     @staticmethod
     def serialize(snapshot: RoutingRulesSnapshot) -> str:

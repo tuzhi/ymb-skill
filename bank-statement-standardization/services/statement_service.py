@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Iterable
@@ -9,11 +10,14 @@ import hashlib
 import os
 import shutil
 import tempfile
+from dataclasses import dataclass
 
 from runtime.failure_policy import DEFAULT_RETRY_POLICY
+from runtime.input_hints import consume_file_password_hints
+from runtime.input_snapshot import collect_input_files, prepare_input_snapshot
 from runtime import result_store as RS
 from runtime.models import PipelineExecutionResult
-from runtime.runner import Runner, load_parent_run_context
+from runtime.runner import PipelineRunner, load_parent_run_context
 
 from .models import (
     InputFile,
@@ -22,6 +26,21 @@ from .models import (
 )
 from .result_mapper import build_standardization_result
 from ymb_standardization_core.readers.routing.rule_loader import RoutingRulesSnapshot
+
+
+@dataclass(frozen=True)
+class ServiceExecutionOptions:
+    """应用入口传给 Runner 的执行控制项，不参与业务请求建模。"""
+
+    run_id: str = ""
+    error_bundle_mode: str = "full"
+    account_type: str | None = None
+    file_sleep_seconds: float = 0
+    verbose: bool = False
+
+
+class NoProcessableInputError(ValueError):
+    """目录快照中没有可提交给流水线的文件。"""
 
 
 def _md5(path: Path) -> str:
@@ -35,21 +54,39 @@ def _md5(path: Path) -> str:
 class StatementService:
     """使用显式规则快照同步执行标准化或草稿规则测试。"""
 
-    def __init__(self, workspace_path: str | os.PathLike[str]) -> None:
+    def __init__(
+        self,
+        workspace_path: str | os.PathLike[str],
+        *,
+        run_root: str | os.PathLike[str] | None = None,
+    ) -> None:
         self.workspace_path = self._initialize_workspace(workspace_path)
         self.input_root = self.workspace_path / "input"
-        self.run_root = self.workspace_path / "runs"
+        self.run_root = (
+            Path(run_root).expanduser().resolve()
+            if run_root
+            else self.workspace_path / "runs"
+        )
+        self.run_root.mkdir(parents=True, exist_ok=True)
         self.bi_output_root = self.workspace_path / "bi_output"
 
-    def _create_runner(
+    @classmethod
+    @contextmanager
+    def temporary(cls, run_root: str | os.PathLike[str]):
+        """创建仅供同步目录输入使用的临时 Workspace。"""
+        with tempfile.TemporaryDirectory(prefix="statement-service-") as workspace:
+            yield cls(workspace, run_root=run_root)
+
+    def _create_pipeline(
         self,
         request: StandardizationRequest,
         routing_rules_snapshot: RoutingRulesSnapshot | None = None,
         *,
         repair_result_snapshot: str | os.PathLike[str] | None = None,
         repair_result_sha256: str | None = None,
-    ) -> Runner:
-        """把公开请求转换为一次确定性 Runner；密码只保留在内存中。"""
+        execution_options: ServiceExecutionOptions | None = None,
+    ) -> PipelineRunner:
+        """把公开请求转换为一次确定性 Pipeline；密码只保留在内存中。"""
         if not isinstance(request, StandardizationRequest):
             raise TypeError("request 必须是 StandardizationRequest")
         if routing_rules_snapshot is not None and not isinstance(
@@ -58,6 +95,9 @@ class StatementService:
         ):
             raise TypeError("rules 必须是 RoutingRulesSnapshot")
         self._validate_input_files(request.files, parent_run_id=request.parent_run_id)
+        options = execution_options or ServiceExecutionOptions()
+        if not isinstance(options, ServiceExecutionOptions):
+            raise TypeError("execution_options 必须是 ServiceExecutionOptions")
         uploads = list(request.files)
         removed = list(request.remove_file_ids)
         parent_run_id = request.parent_run_id
@@ -103,7 +143,7 @@ class StatementService:
                 folder=str(staging),
                 client=str(request.client_name or ""),
                 client_arg_provided=bool(request.client_name),
-                error_bundle_mode="full",
+                error_bundle_mode=options.error_bundle_mode,
                 parent_run_id=parent_run_id,
                 rerun_reason=self._rerun_reason(
                     parent_run_id,
@@ -112,43 +152,29 @@ class StatementService:
                     password_retry=password_retry,
                     ai_repair=bool(repair_result_snapshot),
                 ),
-                account_type=None,
-                file_sleep_seconds=0,
-                verbose=False,
+                account_type=options.account_type,
+                file_sleep_seconds=options.file_sleep_seconds,
+                verbose=options.verbose,
                 password_attempt_increment=1 if password_retry else 0,
                 ai_repair_attempt_increment=1 if repair_result_snapshot else 0,
                 repair_result_snapshot=str(repair_result_snapshot or ""),
                 repair_result_sha256=str(repair_result_sha256 or ""),
                 routing_rules_snapshot=routing_rules_snapshot,
                 file_passwords=file_passwords,
+                run_id=options.run_id,
             )
-            return Runner(args)
+            return PipelineRunner(args)
         finally:
             shutil.rmtree(staging, ignore_errors=True)
-
-    def _execute_pipeline(
-        self,
-        request: StandardizationRequest,
-        routing_rules_snapshot: RoutingRulesSnapshot | None = None,
-        *,
-        repair_result_snapshot: str | os.PathLike[str] | None = None,
-        repair_result_sha256: str | None = None,
-    ) -> PipelineExecutionResult:
-        runner = self._create_runner(
-            request,
-            routing_rules_snapshot,
-            repair_result_snapshot=repair_result_snapshot,
-            repair_result_sha256=repair_result_sha256,
-        )
-        execution = runner.execute()
-        if not isinstance(execution, PipelineExecutionResult):
-            raise TypeError("Runner 必须返回 PipelineExecutionResult")
-        return execution
 
     def execute_standardization(
         self,
         request: StandardizationRequest,
         rules: RoutingRulesSnapshot,
+        *,
+        execution_options: ServiceExecutionOptions | None = None,
+        repair_result_snapshot: str | os.PathLike[str] | None = None,
+        repair_result_sha256: str | None = None,
     ) -> StandardizationResult:
         """使用指定规则快照，同步执行完整流水标准化。
 
@@ -170,8 +196,55 @@ class StatementService:
         """
         if not isinstance(rules, RoutingRulesSnapshot):
             raise TypeError("rules 必须是 RoutingRulesSnapshot")
-        execution = self._execute_pipeline(request, rules)
+        pipeline = self._create_pipeline(
+            request,
+            rules,
+            execution_options=execution_options,
+            repair_result_snapshot=repair_result_snapshot,
+            repair_result_sha256=repair_result_sha256,
+        )
+        execution = pipeline.execute()
+        if not isinstance(execution, PipelineExecutionResult):
+            raise TypeError("PipelineRunner 必须返回 PipelineExecutionResult")
         return build_standardization_result(execution, rules.version)
+
+    def execute_folder(
+        self,
+        source: str | os.PathLike[str],
+        client_name: str | None,
+        rules: RoutingRulesSnapshot,
+        *,
+        parent_run_id: str | None = None,
+        execution_options: ServiceExecutionOptions | None = None,
+    ) -> StandardizationResult:
+        """将目录或 ZIP 转换为正式请求并同步执行。"""
+        temporary = Path(tempfile.mkdtemp(prefix=".folder-", dir=self.input_root))
+        try:
+            snapshot, _ = prepare_input_snapshot(str(source), str(temporary))
+            root = Path(snapshot).resolve()
+            passwords = consume_file_password_hints(root)
+            files = []
+            for value in collect_input_files(root):
+                path = Path(value).resolve()
+                relative = path.relative_to(root).as_posix()
+                files.append(InputFile(
+                    file_name=relative,
+                    file_path=str(path),
+                    open_password=passwords.get(relative),
+                ))
+            if not files and not parent_run_id:
+                raise NoProcessableInputError("无可处理的银行流水文件")
+            return self.execute_standardization(
+                StandardizationRequest(
+                    client_name=client_name,
+                    files=tuple(files),
+                    parent_run_id=parent_run_id,
+                ),
+                rules,
+                execution_options=execution_options,
+            )
+        finally:
+            shutil.rmtree(temporary, ignore_errors=True)
 
     @staticmethod
     def _copy_uploads(staging: Path, uploads: list[InputFile]) -> bool:
@@ -188,7 +261,7 @@ class StatementService:
         for upload in uploads:
             if not isinstance(upload, InputFile):
                 raise TypeError("files 必须包含 InputFile")
-            filename = Path(upload.file_name).name
+            filename = StatementService._relative_upload_name(upload.file_name)
             source = Path(upload.file_path).resolve()
             if not filename or not source.is_file():
                 raise ValueError("InputFile 必须包含有效的 file_name 和 file_path")
@@ -256,7 +329,7 @@ class StatementService:
         for item in files:
             if item.open_password is None:
                 continue
-            relative = Path(Path(item.file_name).name)
+            relative = Path(StatementService._relative_upload_name(item.file_name))
             password = str(item.open_password)
             if not password:
                 raise ValueError(f"文件打开密码不能为空：{item.file_name}")
@@ -265,6 +338,15 @@ class StatementService:
                 raise FileNotFoundError(f"密码对应文件不存在：{relative.as_posix()}")
             normalized[relative.as_posix()] = password
         return normalized
+
+    @staticmethod
+    def _relative_upload_name(value: str) -> str:
+        """保留合法相对目录，避免 CLI 文件夹适配时压平同名文件。"""
+        text = str(value or "").replace("\\", "/").strip()
+        relative = Path(text)
+        if not text or relative.is_absolute() or ".." in relative.parts:
+            raise ValueError(f"file_name 必须是安全相对路径：{value}")
+        return relative.as_posix()
 
     @staticmethod
     def _initialize_workspace(workspace_path: str | os.PathLike[str]) -> Path:

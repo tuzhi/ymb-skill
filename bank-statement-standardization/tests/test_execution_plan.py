@@ -1,4 +1,5 @@
 import importlib.util
+import hashlib
 import json
 import os
 import sys
@@ -8,6 +9,7 @@ import zipfile
 from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 
@@ -19,6 +21,7 @@ if str(SKILL_ROOT) not in sys.path:
 from runtime import execution_plan  # noqa: E402
 from runtime.models import PipelineExecutionResult  # noqa: E402
 from runtime.runner import protocol_exit_status, resolve_run_root  # noqa: E402
+from services.models import StandardizationResult  # noqa: E402
 
 
 class ExecutionPlanTest(unittest.TestCase):
@@ -82,7 +85,7 @@ class ExecutionPlanTest(unittest.TestCase):
                 "status": "DONE",
                 "next_action": "DELIVER",
             }
-            (Path(run_dir) / "pipeline_result.json").write_text(
+            (Path(run_dir) / "cli_result.json").write_text(
                 json.dumps(expected),
                 encoding="utf-8",
             )
@@ -93,6 +96,27 @@ class ExecutionPlanTest(unittest.TestCase):
                 {key: actual[key] for key in expected},
                 expected,
             )
+
+    def test_routing_rules_sha_uses_original_crlf_bytes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "rules.yaml"
+            raw = b"version: test\r\nrules: []\r\n"
+            path.write_bytes(raw)
+            args = SimpleNamespace(
+                routing_rules_snapshot=str(path),
+                routing_rules_sha256=hashlib.sha256(raw).hexdigest(),
+            )
+            sentinel = object()
+
+            with patch.object(
+                self.orchestrator.YamlRuleService,
+                "deserialize",
+                return_value=sentinel,
+            ) as deserialize:
+                actual = self.orchestrator._routing_rules(args)
+
+            self.assertIs(actual, sentinel)
+            deserialize.assert_called_once_with(raw.decode("utf-8"))
 
     def test_release_only_removes_matching_plan(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -164,6 +188,36 @@ class ExecutionPlanTest(unittest.TestCase):
             self.assertNotEqual(result["next_action"], "NEED_REPAIR")
             self.assertIn("银行原始", result["message"])
 
+    def test_empty_snapshot_returns_and_persists_structured_input_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "空客户目录"
+            source.mkdir()
+            run_root = Path(tmp) / "runs"
+            output = StringIO()
+
+            with redirect_stdout(output):
+                status = self.orchestrator.main([
+                    "run",
+                    "--folder", str(source),
+                    "--run-root", str(run_root),
+                ])
+
+            result = json.loads(output.getvalue())
+            self.assertEqual(status, 0)
+            self.assertEqual(result["status"], "ERROR")
+            self.assertEqual(result["next_action"], "REQUEST_USER")
+            self.assertEqual(result["reason_code"], "INPUT_SOURCE_INVALID")
+            self.assertEqual(result["client_name"], "空客户目录")
+            self.assertNotEqual(result["next_action"], "NEED_REPAIR")
+            self.assertEqual(result["error"], "无可处理的银行流水文件")
+            persisted = json.loads(
+                (run_root / result["run_id"] / "cli_result.json").read_text(
+                    encoding="utf-8"
+                )
+            )
+            self.assertEqual(persisted, result)
+            self.assertFalse(any((run_root / ".harness-plans").glob("*.json")))
+
     def test_valid_business_run_result_uses_zero_process_status(self):
         result = {
             "contract_version": 1,
@@ -173,59 +227,39 @@ class ExecutionPlanTest(unittest.TestCase):
         self.assertEqual(protocol_exit_status(result), 0)
         self.assertEqual(protocol_exit_status({}, 3), 3)
 
-    def test_main_calls_runner_directly_and_releases_plan(self):
+    def test_main_calls_statement_service_and_releases_plan(self):
         with tempfile.TemporaryDirectory() as tmp:
             input_path = Path(tmp) / "input"
             input_path.mkdir()
             run_root = Path(tmp) / "runs"
-            final_result = {
-                "run_id": "",
-                "status": "ERROR",
-                "next_action": "NEED_REPAIR",
-                "reason_code": "ROUTE_UNMATCHED",
-                "artifact_refs": [],
-                "context_ref": "pipeline_result.json",
-                "message": "需要诊断",
-                "contract_version": 1,
-            }
-            class FakeRunner:
-                def __init__(self, args):
-                    self.run_id = args.run_id
-                    self.pipeline_result_path = str(
-                        run_root / self.run_id / "pipeline_result.json"
-                    )
-
-                def execute(self):
-                    result = dict(final_result, run_id=self.run_id)
-                    return PipelineExecutionResult(
-                        exit_code=1,
-                        run_id=self.run_id,
-                        client_name="input",
-                        parent_run_id="",
-                        status="ERROR",
-                        file_results={"files": {}},
-                        stages={},
-                        qc={},
-                        run_result=result,
-                        error="需要诊断",
-                    )
+            service_result = StandardizationResult(
+                run_id="20260804T155026+0800-3ab67cad",
+                status="DONE",
+                next_action="DELIVER",
+                message="完成",
+                client={"client_name": "input"},
+                rule_snapshot={"version": "rules-v1"},
+                summary={"transaction_count": 1},
+                file_results=[],
+                stages={},
+                qc_client={"status": "PASS"},
+                business_summary={},
+                dataset={},
+                deliverable={},
+            )
 
             output = StringIO()
-            public_result = {
-                "contract_version": 1,
-                "run_id": "run-1",
-                "attempt": 1,
-                "status": "NEED_REPAIR",
-                "role": "repair",
-                "request": {},
-            }
             with (
-                patch.object(self.orchestrator._runner_runtime, "Runner", FakeRunner),
                 patch.object(
-                    self.orchestrator._runner_runtime,
-                    "public_result",
-                    return_value=public_result,
+                    self.orchestrator._execution_plan,
+                    "load_or_create_execution_plan",
+                    return_value=(service_result.run_id, "a" * 64),
                 ),
+                patch.object(
+                    self.orchestrator,
+                    "_service_result",
+                    return_value=service_result,
+                ) as execute,
                 redirect_stdout(output),
             ):
                 status = self.orchestrator.main([
@@ -236,7 +270,15 @@ class ExecutionPlanTest(unittest.TestCase):
 
             result = json.loads(output.getvalue())
             self.assertEqual(status, 0)
-            self.assertEqual(result["status"], "NEED_REPAIR")
+            self.assertEqual(result["status"], "DONE")
+            self.assertEqual(result["next_action"], "DELIVER")
+            execute.assert_called_once()
+            persisted = json.loads(
+                (run_root / service_result.run_id / "cli_result.json").read_text(
+                    encoding="utf-8"
+                )
+            )
+            self.assertEqual(persisted, result)
             self.assertFalse(any((run_root / ".harness-plans").glob("*.json")))
 
 

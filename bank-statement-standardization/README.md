@@ -80,7 +80,7 @@ python scripts/orchestrator.py run --folder "/path/to/客户文件夹" --client 
 
 # 增量提交或阶段一修复后，显式关联直接父 Run；符合条件的 DONE 文件会复用
 python scripts/orchestrator.py run --folder "/path/to/客户文件夹" \
-  --parent-run-id "<父run_id>" --rerun-reason "incremental_submission"
+  --parent-run-id "<父run_id>"
 
 ```
 
@@ -90,7 +90,7 @@ python scripts/orchestrator.py run --folder "/path/to/客户文件夹" \
 
 生产 Stage 1 默认开启严格 YAML 门禁：原始 PDF/Excel 必须唯一命中已发布 YAML，未命中或多命中会以 `BLOCKED` 结束，通用 Reader 结果仅供诊断，不进入正式产物和后续阶段。上游明确声明的 `__standardized.csv` 输入不受此限制。
 
-客户目录可保留历史 `_file_hints.yaml`，其唯一用途是按 `file_info.<相对文件路径>.open_password` 为加密 PDF/Excel 提供打开密码。它属于 Runtime 兼容输入而不是业务文件，不进入 Stage 1，也不触发 `INPUT_SOURCE_INVALID`。Runner 建立输入快照后会将其转换为内存 `file_passwords` 并立即删除快照副本；SDK 则通过每个 `InputFile.open_password` 显式传入。
+客户目录可保留历史 `_file_hints.yaml`，其唯一用途是按 `file_info.<相对文件路径>.open_password` 为加密 PDF/Excel 提供打开密码。它属于 Runtime 兼容输入而不是业务文件，不进入 Stage 1，也不触发 `INPUT_SOURCE_INVALID`。PipelineRunner 建立输入快照后会将其转换为内存 `file_passwords` 并立即删除快照副本；SDK 则通过每个 `InputFile.open_password` 显式传入。
 
 输入预检还会检查可确定的来源真实性元数据。检测到由 WPS 将 PDF 转成的 Excel 时，直接返回 `INPUT_SOURCE_INVALID / REQUEST_USER`，不进入 Reader 或 AI Repair；这类文件应替换为银行原始 Excel 或可抽取文本的原始 PDF。反欺诈核查表、反欺诈报告等分析材料应存放在标准化客户目录之外，由后续反欺诈模块接收。
 

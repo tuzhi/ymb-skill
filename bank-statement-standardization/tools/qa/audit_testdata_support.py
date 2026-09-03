@@ -33,12 +33,14 @@ from _paths import TESTDATA_ROOT, TESTOUTPUT_ROOT  # noqa: E402
 ROOT = Path(__file__).resolve().parents[2]
 REPO_ROOT = ROOT.parent
 CORE_PACKAGE = REPO_ROOT / "ymb-standardization-core" / "src"
-if str(CORE_PACKAGE) not in sys.path:
-    sys.path.insert(0, str(CORE_PACKAGE))
+for dependency in (ROOT, CORE_PACKAGE):
+    if str(dependency) not in sys.path:
+        sys.path.insert(0, str(dependency))
 
 from ymb_standardization_core import core as standardize_core  # noqa: E402
 from ymb_standardization_core.readers.input_router import pdf_to_wps_rejection_reason  # noqa: E402
 from ymb_standardization_core.readers.routing.rule_loader import fingerprint_md5  # noqa: E402
+from runtime.input_hints import password_hint_for_path  # noqa: E402
 
 
 SUPPORTED_EXTENSIONS = {".xlsx", ".xlsm", ".xls", ".pdf"}
@@ -377,7 +379,7 @@ def read_csv_summary(csv_path):
 
 def _new_record_and_baseline(path, root, today):
     relative_path = path.relative_to(root).as_posix()
-    metadata_check = metadata_checks(path)
+    metadata_check = metadata_checks(path, open_password=password_hint_for_path(path))
     record = {
         "银行": "",
         "账户类型(YAML)": "",
@@ -509,7 +511,11 @@ def audit_one_file(path, root, output_work_dir, today):
     work.mkdir(parents=True, exist_ok=True)
 
     try:
-        csv_path, json_path, _report = standardize_core.standardize(str(path), out_dir=str(work))
+        csv_path, json_path, _report = standardize_core.standardize(
+            str(path),
+            out_dir=str(work),
+            open_password=password_hint_for_path(path),
+        )
         _populate_record_from_standardized_outputs(record, baseline, csv_path, json_path)
     except Exception as exc:
         msg = str(exc).strip() or exc.__class__.__name__

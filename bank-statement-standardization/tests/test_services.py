@@ -37,6 +37,10 @@ from services import (  # noqa: E402
 )
 from services.models import StandardizationResult  # noqa: E402
 from services.result_mapper import build_standardization_result  # noqa: E402
+from services.statement_service import (  # noqa: E402
+    NoProcessableInputError,
+    ServiceExecutionOptions,
+)
 from runtime.models import PipelineExecutionResult  # noqa: E402
 from scripts import repair_coordinator as coordinator_cli  # noqa: E402
 
@@ -65,7 +69,7 @@ class StatementServiceTests(unittest.TestCase):
             service = StatementService(root / "task-1")
 
             with self.assertRaisesRegex(ValueError, "Workspace input"):
-                service._create_runner(StandardizationRequest(
+                service._create_pipeline(StandardizationRequest(
                     client_name="客户甲",
                     files=(InputFile(source.name, str(source)),),
                 ))
@@ -124,6 +128,52 @@ class StatementServiceTests(unittest.TestCase):
             [{"label": "经营类", "transaction_count": 1}],
         )
         self.assertEqual(result.stages["stage_3"]["status"], "DONE")
+
+    def test_execute_folder_preserves_relative_names_and_passwords(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "客户甲"
+            nested = source / "nested"
+            nested.mkdir(parents=True)
+            statement = nested / "流水.pdf"
+            statement.write_bytes(b"%PDF")
+            hints = source / "_file_hints.yaml"
+            hints.write_text(
+                'file_info:\n  "nested/流水.pdf":\n    open_password: "secret"\n',
+                encoding="utf-8",
+            )
+
+            service = StatementService(root / "workspace")
+            sentinel = object()
+
+            def execute(request, rules, *, execution_options=None):
+                self.assertEqual(request.files[0].file_name, "nested/流水.pdf")
+                self.assertEqual(request.files[0].open_password, "secret")
+                self.assertTrue(Path(request.files[0].file_path).is_file())
+                return sentinel
+
+            with mock.patch.object(
+                service,
+                "execute_standardization",
+                side_effect=execute,
+            ):
+                result = service.execute_folder(source, "客户甲", object())
+
+            self.assertIs(result, sentinel)
+            self.assertTrue(hints.is_file())
+
+    def test_execute_folder_raises_specific_error_for_empty_first_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "空客户目录"
+            source.mkdir()
+            service = StatementService(root / "workspace")
+
+            with self.assertRaisesRegex(
+                NoProcessableInputError,
+                "无可处理的银行流水文件",
+            ):
+                service.execute_folder(source, "空客户目录", object())
 
     def test_standardization_result_streams_dataframe_directly_to_zip(self):
         transactions = pd.DataFrame([{
@@ -281,11 +331,13 @@ class StatementServiceTests(unittest.TestCase):
                 qc={"status": "PASS"},
                 run_result={"next_action": "DELIVER"},
             )
+            pipeline = mock.Mock()
+            pipeline.execute.return_value = execution
             with mock.patch.object(
                 service,
-                "_execute_pipeline",
-                return_value=execution,
-            ) as execute:
+                "_create_pipeline",
+                return_value=pipeline,
+            ) as create:
                 result = service.execute_standardization(
                     StandardizationRequest(
                         client_name="客户甲",
@@ -302,7 +354,26 @@ class StatementServiceTests(unittest.TestCase):
             self.assertEqual(result.qc_client["status"], "PASS")
             self.assertEqual(result.next_action, "DELIVER")
             self.assertFalse(result.dataset)
-            self.assertIs(execute.call_args.args[1], rules)
+            self.assertIs(create.call_args.args[1], rules)
+            pipeline.execute.assert_called_once_with()
+
+    def test_execution_options_preserve_preallocated_run_id(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "input" / "流水.xlsx"
+            source.parent.mkdir()
+            source.write_bytes(b"excel")
+            run_id = "20260804T155026+0800-3ab67cad"
+
+            runner = StatementService(root)._create_pipeline(
+                StandardizationRequest(
+                    client_name="客户甲",
+                    files=(InputFile("流水.xlsx", str(source)),),
+                ),
+                execution_options=ServiceExecutionOptions(run_id=run_id),
+            )
+
+            self.assertEqual(runner.run_id, run_id)
 
     @staticmethod
     def _finish_run(run_root, run_id):
@@ -318,14 +389,14 @@ class StatementServiceTests(unittest.TestCase):
             encoding="utf-8",
         )
 
-    def test_create_runner_snapshots_input_without_async_service_state(self):
+    def test_create_pipeline_snapshots_input_without_async_service_state(self):
         with tempfile.TemporaryDirectory() as tmp:
             source = Path(tmp) / "input" / "source.xlsx"
             source.parent.mkdir()
             source.write_bytes(b"excel")
             service = StatementService(tmp)
 
-            runner = service._create_runner(
+            runner = service._create_pipeline(
                 StandardizationRequest(
                     client_name="客户甲",
                     files=(InputFile("流水.xlsx", str(source)),),
@@ -350,7 +421,7 @@ class StatementServiceTests(unittest.TestCase):
             new_source = input_dir / "source-new.xlsx"
             new_source.write_bytes(b"new")
             service = StatementService(tmp)
-            parent = service._create_runner(
+            parent = service._create_pipeline(
                 StandardizationRequest(
                     client_name="客户甲",
                     files=(InputFile("旧.xlsx", str(old_source)),),
@@ -359,7 +430,7 @@ class StatementServiceTests(unittest.TestCase):
             old_id = "md5:" + hashlib.md5(old_source.read_bytes()).hexdigest()
             self._finish_run(Path(tmp) / "runs", parent.run_id)
 
-            child = service._create_runner(
+            child = service._create_pipeline(
                 StandardizationRequest(
                     client_name=None,
                     files=(InputFile("新.xlsx", str(new_source)),),
@@ -390,7 +461,7 @@ class StatementServiceTests(unittest.TestCase):
                 ),),
             )
 
-            runner = StatementService(root)._create_runner(request)
+            runner = StatementService(root)._create_pipeline(request)
 
             self.assertEqual(runner.file_passwords, {source.name: "secret"})
             self.assertNotIn("secret", repr(request))
@@ -426,7 +497,7 @@ class StatementServiceTests(unittest.TestCase):
                 ),),
                 parent_run_id="parent-run",
             )
-            child = service._create_runner(request)
+            child = service._create_pipeline(request)
 
             child_dir = root / "runs" / child.run_id
             pipeline_result = json.loads(
@@ -458,9 +529,23 @@ class StatementServiceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             parent = Path(tmp) / "runs" / "parent-run"
             parent.mkdir(parents=True)
+            child = Path(tmp) / "runs" / "child-run"
+            child.mkdir()
             service = mock.Mock()
-            service._execute_pipeline.return_value = SimpleNamespace(
-                run_result={"next_action": "DELIVER"},
+            service.execute_standardization.return_value = StandardizationResult(
+                run_id="child-run",
+                status="DONE",
+                next_action="DELIVER",
+                message="完成",
+                client={"client_name": "客户甲"},
+                rule_snapshot={"version": "rules-v1"},
+                summary={},
+                file_results=[],
+                stages={},
+                qc_client={},
+                business_summary={},
+                dataset={},
+                deliverable={},
             )
             argv = [
                 "repair_coordinator.py",
@@ -482,7 +567,7 @@ class StatementServiceTests(unittest.TestCase):
 
             self.assertNotIn("secret", argv)
             self.assertEqual(json.loads(output.getvalue())["next_action"], "DELIVER")
-            request = service._execute_pipeline.call_args.args[0]
+            request = service.execute_standardization.call_args.args[0]
             self.assertEqual(request.parent_run_id, "parent-run")
             self.assertEqual(request.files[0].file_name, "加密流水.pdf")
             self.assertEqual(request.files[0].open_password, "secret")
@@ -569,23 +654,26 @@ class StatementServiceTests(unittest.TestCase):
                 "repair_result_ref": "repair/attempt-01/repair_result.json",
                 "repair_result_sha256": "sha256-test",
             }
+            child = run.parent / "child-run"
+            child.mkdir()
             service = mock.Mock()
-            service._execute_pipeline.return_value = SimpleNamespace(
+            service.execute_standardization.return_value = StandardizationResult(
                 run_id="child-run",
-                run_result={"run_id": "child-run", "status": "DONE", "next_action": "DELIVER"},
+                status="DONE",
+                next_action="DELIVER",
+                message="完成",
+                client={"client_name": "客户甲"},
+                rule_snapshot={"version": "rules-v1"},
+                summary={},
+                file_results=[],
+                stages={},
+                qc_client={},
+                business_summary={},
+                dataset={},
+                deliverable={},
             )
             with (
                 mock.patch.object(coordinator_cli, "StatementService", return_value=service),
-                mock.patch.object(
-                    coordinator_cli,
-                    "load_pipeline_result",
-                    return_value={
-                        "schema_version": 1,
-                        "run_id": "child-run",
-                        "status": "DONE",
-                        "next_action": "DELIVER",
-                    },
-                ),
             ):
                 result = coordinator_cli._start_child_run(coordinator, outcome)
                 repeated = coordinator_cli._start_child_run(coordinator, outcome)
@@ -593,8 +681,8 @@ class StatementServiceTests(unittest.TestCase):
             self.assertEqual(result["next_action"], "DELIVER")
             self.assertEqual(repeated["run_id"], result["run_id"])
             self.assertEqual(repeated["next_action"], result["next_action"])
-            service._execute_pipeline.assert_called_once()
-            request = service._execute_pipeline.call_args.args[0]
+            service.execute_standardization.assert_called_once()
+            request = service.execute_standardization.call_args.args[0]
             self.assertEqual(request.parent_run_id, "parent-run")
 
     def test_repair_result_snapshot_creates_isolated_child_run(self):
@@ -638,7 +726,7 @@ class StatementServiceTests(unittest.TestCase):
                 }],
             }), encoding="utf-8")
             service = StatementService(root)
-            child = service._create_runner(
+            child = service._create_pipeline(
                 StandardizationRequest(
                     client_name=None,
                     files=(),

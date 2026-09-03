@@ -14,11 +14,19 @@ if str(SKILL_ROOT) not in sys.path:
     sys.path.insert(0, str(SKILL_ROOT))
 
 from harness.coordinator import RepairCoordinator  # noqa: E402
-from runtime.models.run_result import NextAction, RunResult  # noqa: E402
-from runtime.result_store import load_pipeline_result  # noqa: E402
-from runtime.result_store import atomic_write_json  # noqa: E402
+from runtime import runner as runner_runtime  # noqa: E402
+from runtime.models.run_result import RunResult  # noqa: E402
+from runtime.result_store import (  # noqa: E402
+    CLI_RESULT_FILENAME,
+    atomic_write_json,
+    load_pipeline_result,
+    read_json,
+)
 from services.models import InputFile, StandardizationRequest  # noqa: E402
 from services.statement_service import StatementService  # noqa: E402
+from ymb_standardization_core.readers.routing.rule_loader import (  # noqa: E402
+    load_routing_rules_snapshot,
+)
 
 
 def _read_object(path: str) -> dict:
@@ -52,21 +60,30 @@ def _start_child_run(coordinator: RepairCoordinator, outcome: dict) -> dict:
         child_run_id = str(launch.get("child_run_id") or "")
         if not child_run_id:
             raise RuntimeError("child_run_launch 缺少 child_run_id")
-        result = RunResult.from_pipeline_result(
-            load_pipeline_result(coordinator.run_dir.parent / child_run_id)
-        ).to_dict()
+        child_dir = coordinator.run_dir.parent / child_run_id
+        result = read_json(child_dir / CLI_RESULT_FILENAME, None)
+        if result is None:
+            # 兼容本次升级前已经启动但尚未落盘 cli_result 的 Child Run。
+            result = RunResult.from_pipeline_result(
+                load_pipeline_result(child_dir)
+            ).to_dict()
     else:
-        execution = service._execute_pipeline(
+        service_result = service.execute_standardization(
             StandardizationRequest(
                 client_name=None,
                 files=(),
                 parent_run_id=coordinator.run_id,
             ),
+            load_routing_rules_snapshot(),
             repair_result_snapshot=snapshot,
             repair_result_sha256=checksum,
         )
-        child_run_id = execution.run_id
-        result = dict(execution.run_result)
+        child_run_id = service_result.run_id
+        result = service_result.to_summary_dict()
+        atomic_write_json(
+            coordinator.run_dir.parent / child_run_id / CLI_RESULT_FILENAME,
+            result,
+        )
         atomic_write_json(launch_path, {
             "contract_version": 1,
             "parent_run_id": coordinator.run_id,
@@ -74,16 +91,8 @@ def _start_child_run(coordinator: RepairCoordinator, outcome: dict) -> dict:
             "repair_result_sha256": checksum,
             "child_run_id": child_run_id,
         })
-    if result.get("next_action") == NextAction.NEED_REPAIR:
-        child_dir = coordinator.run_dir.parent / child_run_id
-        decision = RepairCoordinator(child_dir).decision()
-        print(
-            f"[COORDINATOR][NEED_REPAIR] run_id={decision['run_id']} "
-            f"attempt={decision['attempt']}",
-            file=sys.stderr,
-        )
-        return decision
-    return result
+    child_dir = coordinator.run_dir.parent / child_run_id
+    return runner_runtime.public_result(result, child_dir)
 
 
 def main() -> int:
@@ -138,7 +147,7 @@ def main() -> int:
         run_dir = Path(args.run_dir).resolve()
         source = run_dir / "input" / args.file
         service = StatementService(_workspace_from_run_dir(run_dir))
-        execution = service._execute_pipeline(
+        service_result = service.execute_standardization(
             StandardizationRequest(
                 client_name=None,
                 files=(InputFile(
@@ -147,9 +156,18 @@ def main() -> int:
                     open_password=password,
                 ),),
                 parent_run_id=run_dir.name,
-            )
+            ),
+            load_routing_rules_snapshot(),
         )
-        result = dict(execution.run_result)
+        result = service_result.to_summary_dict()
+        atomic_write_json(
+            run_dir.parent / service_result.run_id / CLI_RESULT_FILENAME,
+            result,
+        )
+        result = runner_runtime.public_result(
+            result,
+            run_dir.parent / service_result.run_id,
+        )
     print(json.dumps(result, ensure_ascii=False, separators=(",", ":")))
     return 0
 
