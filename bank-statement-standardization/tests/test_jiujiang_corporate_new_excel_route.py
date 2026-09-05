@@ -1,0 +1,117 @@
+import csv
+import importlib.util
+import json
+import sys
+import tempfile
+import unittest
+from unittest import mock
+from decimal import Decimal
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+REPO_ROOT = ROOT.parent
+SCRIPTS = ROOT / "scripts"
+CORE_PACKAGE = REPO_ROOT / "ymb-standardization-core" / "src"
+QA_DIR = ROOT / "tools" / "qa"
+if str(SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS))
+if str(QA_DIR) not in sys.path:
+    sys.path.insert(0, str(QA_DIR))
+if str(CORE_PACKAGE) not in sys.path:
+    sys.path.insert(0, str(CORE_PACKAGE))
+
+from _paths import DATA_ROOT  # noqa: E402
+from ymb_standardization_core.readers import input_router  # noqa: E402
+SPEC = importlib.util.spec_from_file_location(
+    "standardize",
+    ROOT / "runtime" / "standardize.py",
+)
+standardize = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(standardize)
+
+
+SAMPLE = DATA_ROOT / "testdata2" / "陈继荣" / "九江银行2026-4-6明细.xlsx"
+FINGERPRINT_ID = "md5:84a8614651d8e779b66865cb175843ff"
+
+
+class JiujiangCorporateNewExcelRouteTests(unittest.TestCase):
+    def test_multiple_matching_sheets_require_explicit_merge_rule(self):
+        sheets = [("明细1", [["交易时间"], ["2026-01-01"]]),
+                  ("明细2", [["交易时间"], ["2026-01-02"]])]
+        route = {"decision": "matched", "fingerprint_id": FINGERPRINT_ID,
+                 "reader_id": "openpyxl_grid"}
+        with (
+            mock.patch.object(input_router, "pdf_to_wps_rejection_reason", return_value=""),
+            mock.patch.object(input_router, "_call_excel_reader", return_value=sheets),
+            mock.patch.object(input_router, "_excel_context", return_value={}),
+            mock.patch.object(input_router, "route_excel", return_value=route),
+        ):
+            result = input_router.read_rows("test.xlsx")
+        self.assertEqual(result.route_info["decision"], "ambiguous")
+        self.assertEqual(result.rows, [])
+        self.assertEqual([c["sheet"] for c in result.route_info["candidates"]],
+                         ["明细1", "明细2"])
+
+    def test_local_statement_matches_the_17_column_poi_export(self):
+        if not SAMPLE.exists():
+            self.skipTest("本地未提供九江银行对公新格式 Excel 样本")
+
+        _kind, _preamble, _rows, route = standardize.read_rows(str(SAMPLE))
+
+        self.assertEqual(route["decision"], "matched")
+        self.assertEqual(route["fingerprint_id"], FINGERPRINT_ID)
+        self.assertEqual(route["reader_id"], "openpyxl_grid")
+        self.assertEqual(route["bank"], "九江银行")
+        self.assertEqual(route["account_type"], "对公")
+        self.assertEqual(route["routing_evidence"]["sheet"], "交易明细表1")
+        self.assertEqual(
+            route["metadata_evidence"],
+            {"application": "Apache POI", "creator": "Apache POI"},
+        )
+        self.assertEqual(len(route["columns_evidence"]), 17)
+
+    def test_standardized_statement_keeps_all_transactions_and_balance_chain(self):
+        if not SAMPLE.exists():
+            self.skipTest("本地未提供九江银行对公新格式 Excel 样本")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            csv_path, json_path, report = standardize.standardize(
+                str(SAMPLE),
+                out_dir=tmp,
+            )
+            with open(json_path, encoding="utf-8") as stream:
+                mapping = json.load(stream)
+            with open(csv_path, encoding="utf-8-sig", newline="") as stream:
+                rows = list(csv.DictReader(stream))
+
+        image = mapping["文件画像"]
+        self.assertEqual(image["fingerprint_id"], FINGERPRINT_ID)
+        self.assertEqual(image["确认银行"], "九江银行")
+        self.assertEqual(image["账户类型"], "对公")
+        self.assertEqual(image["本方名称"], "上饶市亚星光电仪器有限公司")
+        self.assertEqual(image["本方账户"], "337010100100102076")
+        self.assertEqual(len(rows), 77)
+        self.assertEqual(report["标准化统计"]["丢弃噪声行"], 0)
+        self.assertEqual(rows[0]["交易时间"], "2026-04-01 14:40:35")
+        self.assertEqual(rows[-1]["交易时间"], "2026-06-27 16:21:20")
+        self.assertEqual(
+            sum(Decimal(row["收入金额"] or "0") for row in rows),
+            Decimal("13877506.07"),
+        )
+        self.assertEqual(
+            sum(Decimal(row["支出金额"] or "0") for row in rows),
+            Decimal("13806172.81"),
+        )
+
+        for previous, current in zip(rows, rows[1:]):
+            expected_balance = (
+                Decimal(previous["账户余额"])
+                + Decimal(current["收入金额"] or "0")
+                - Decimal(current["支出金额"] or "0")
+            )
+            self.assertEqual(expected_balance, Decimal(current["账户余额"]))
+
+
+if __name__ == "__main__":
+    unittest.main()

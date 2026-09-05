@@ -614,7 +614,8 @@ def infer_transaction_time_precision(data_rows, date_cols, time_cols, route_info
 
 
 # ---- 原始文件读取（统一成 list[list]） ----------------------------------------
-def read_rows_excel(path, open_password=None, all_sheets_same_layout=False):
+def read_rows_excel(path, open_password=None, all_sheets_same_layout=False,
+                    all_sheets=False, selected_sheet=None):
     """返回 (sheet名, rows:list[list])；按路由配置可合并同表头的多个 sheet。"""
     from ymb_standardization_core.readers.input_router import _maybe_decrypted_office_file
 
@@ -623,6 +624,7 @@ def read_rows_excel(path, open_password=None, all_sheets_same_layout=False):
             return _read_rows_excel_source(
                 source,
                 all_sheets_same_layout=all_sheets_same_layout,
+                all_sheets=all_sheets, selected_sheet=selected_sheet,
             )
         except ValueError as exc:
             repaired = _repair_xlsx_invalid_numeric_literals(source, exc)
@@ -632,6 +634,7 @@ def read_rows_excel(path, open_password=None, all_sheets_same_layout=False):
                 return _read_rows_excel_source(
                     repaired,
                     all_sheets_same_layout=all_sheets_same_layout,
+                    all_sheets=all_sheets, selected_sheet=selected_sheet,
                 )
             finally:
                 try:
@@ -640,8 +643,9 @@ def read_rows_excel(path, open_password=None, all_sheets_same_layout=False):
                     pass
 
 
-def _read_rows_excel_source(source, all_sheets_same_layout=False):
-    """读取首个非空 sheet；显式开启时合并表头完全一致的同构 sheet。"""
+def _read_rows_excel_source(source, all_sheets_same_layout=False,
+                            all_sheets=False, selected_sheet=None):
+    """读取网格；可返回全部工作表供 Router 裁决，或合并已选模板的同构表。"""
     with pd.ExcelFile(source) as xl:
         populated = []
         for sheet in xl.sheet_names:
@@ -651,6 +655,10 @@ def _read_rows_excel_source(source, all_sheets_same_layout=False):
                 rows = _sanitize_nan_strings(rows)
                 populated.append((sheet, rows))
         if populated:
+            if all_sheets:
+                return populated
+            if selected_sheet is not None:
+                populated.sort(key=lambda item: item[0] != selected_sheet)
             first_sheet, first_rows = populated[0]
             if not all_sheets_same_layout or len(populated) == 1:
                 return first_sheet, first_rows
@@ -680,7 +688,8 @@ def _read_rows_excel_source(source, all_sheets_same_layout=False):
         sheet = xl.sheet_names[0]
         df = xl.parse(sheet, header=None, dtype=str)
         rows = df.where(pd.notnull(df), None).values.tolist()
-        return sheet, _sanitize_nan_strings(rows)
+        result = (sheet, _sanitize_nan_strings(rows))
+        return [result] if all_sheets else result
 
 
 def _repair_xlsx_invalid_numeric_literals(source, exc):

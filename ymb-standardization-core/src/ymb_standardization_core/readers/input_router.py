@@ -313,7 +313,8 @@ def _maybe_decrypted_office_file(path, open_password=None):
     return _OfficeSource(path, open_password=open_password)
 
 
-def _call_excel_reader(path, open_password=None, all_sheets_same_layout=False):
+def _call_excel_reader(path, open_password=None, all_sheets_same_layout=False,
+                       all_sheets=False, selected_sheet=None):
     reader = _require_reader(_excel_reader, "excel")
     try:
         params = inspect.signature(reader).parameters
@@ -324,9 +325,12 @@ def _call_excel_reader(path, open_password=None, all_sheets_same_layout=False):
         kwargs["open_password"] = open_password
     if "all_sheets_same_layout" in params:
         kwargs["all_sheets_same_layout"] = all_sheets_same_layout
-    if kwargs:
-        return reader(path, **kwargs)
-    return reader(path)
+    if "all_sheets" in params:
+        kwargs["all_sheets"] = all_sheets
+    if "selected_sheet" in params:
+        kwargs["selected_sheet"] = selected_sheet
+    result = reader(path, **kwargs)
+    return [result] if all_sheets and "all_sheets" not in params else result
 
 
 def _finalize_rows(rows, route_info, annotate_payment=False):
@@ -350,14 +354,30 @@ def read_rows(path, hints=None, route_rules=None):
         rejection_reason = pdf_to_wps_rejection_reason(path)
         if rejection_reason:
             raise _unsupported_error(rejection_reason)
-        sheet, rows = _call_excel_reader(path, open_password=open_password)
-        context = _excel_context(path, rows, sheet, open_password=open_password)
-        route_info = route_excel(rows, sheet, context=context, rules=route_rules)
+        sheets = _call_excel_reader(path, open_password=open_password, all_sheets=True)
+        decisions = []
+        for sheet, rows in sheets:
+            context = _excel_context(path, rows, sheet, open_password=open_password)
+            route = route_excel(rows, sheet, context=context, rules=route_rules)
+            decisions.append((sheet, rows, route))
+        candidates = [item for item in decisions if item[2].get("decision") != "unmatched"]
+        sheet, rows, route_info = (candidates or decisions)[0]
+        if len(candidates) > 1 and not (
+            route_info.get("multi_sheet_same_layout")
+            and all(item[2].get("fingerprint_id") == route_info.get("fingerprint_id")
+                    and item[2].get("decision") == "matched" for item in candidates)
+        ):
+            return ReadResult(kind="excel", preamble="", rows=[], route_info=RouteDecision({
+                "decision": "ambiguous", "reader_id": "none", "file_type": "excel",
+                "fingerprint_id": "", "reason": "multiple_statement_sheets",
+                "candidates": [{**route, "sheet": name} for name, _, route in candidates],
+            }))
         if route_info.get("multi_sheet_same_layout"):
             sheet, rows = _call_excel_reader(
                 path,
                 open_password=open_password,
                 all_sheets_same_layout=True,
+                selected_sheet=sheet,
             )
         if route_info.get("reader_id") == "openpyxl_cmb_mixed_grid":
             rows = normalize_cmb_mixed_grid(rows)
