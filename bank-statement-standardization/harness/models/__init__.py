@@ -3,17 +3,15 @@
 from .repair import (
     CONTRACT_VERSION,
     REPAIR,
-    REPAIR_RESULT_PROTOCOL,
+    REPAIR_RESULT_TYPE,
     RepairRequest,
     RepairResult,
-    RepairStatus,
 )
 
 __all__ = [
     "CONTRACT_VERSION",
     "REPAIR",
-    "REPAIR_RESULT_PROTOCOL",
+    "REPAIR_RESULT_TYPE",
     "RepairRequest",
     "RepairResult",
-    "RepairStatus",
 ]

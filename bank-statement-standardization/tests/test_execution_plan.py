@@ -272,6 +272,9 @@ class ExecutionPlanTest(unittest.TestCase):
             self.assertEqual(status, 0)
             self.assertEqual(result["status"], "DONE")
             self.assertEqual(result["next_action"], "DELIVER")
+            self.assertEqual(result["summary"], {"transaction_count": 1})
+            self.assertNotIn("file_results", result)
+            self.assertNotIn("business_summary", result)
             execute.assert_called_once()
             persisted = json.loads(
                 (run_root / service_result.run_id / "cli_result.json").read_text(

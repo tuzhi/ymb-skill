@@ -159,7 +159,7 @@ def _stage_standardization(stage: Path) -> None:
         '"""标准化 SDK 的命令行兼容入口。"""\n',
         encoding="utf-8",
     )
-    for name in ("orchestrator.py", "repair_coordinator.py"):
+    for name in ("orchestrator.py",):
         shutil.copy2(source / "scripts" / name, scripts / name)
 
     _copy_tree(source / "assets", package / "assets")

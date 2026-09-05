@@ -42,7 +42,7 @@ from services.statement_service import (  # noqa: E402
     ServiceExecutionOptions,
 )
 from runtime.models import PipelineExecutionResult  # noqa: E402
-from scripts import repair_coordinator as coordinator_cli  # noqa: E402
+from scripts import orchestrator as orchestrator_cli  # noqa: E402
 
 
 class StatementServiceTests(unittest.TestCase):
@@ -88,7 +88,10 @@ class StatementServiceTests(unittest.TestCase):
             file_results={"files": {}},
             stages={"stage_3_tag": {"name": "打标", "status": "DONE"}},
             qc={"status": "PASS", "customer": {}},
-            run_result={"next_action": "DELIVER"},
+            run_result={
+                "next_action": "DELIVER",
+                "action": {"handler": "test", "operation": "deliver"},
+            },
             integration_report={
                 "客户整合概览": {"整合交易数": 1, "整体质量评分": 98},
                 "最终判断": {"是否可进入标签分析": True},
@@ -128,6 +131,7 @@ class StatementServiceTests(unittest.TestCase):
             [{"label": "经营类", "transaction_count": 1}],
         )
         self.assertEqual(result.stages["stage_3"]["status"], "DONE")
+        self.assertEqual(result.action["operation"], "deliver")
 
     def test_execute_folder_preserves_relative_names_and_passwords(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -529,26 +533,15 @@ class StatementServiceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             parent = Path(tmp) / "runs" / "parent-run"
             parent.mkdir(parents=True)
-            child = Path(tmp) / "runs" / "child-run"
-            child.mkdir()
             service = mock.Mock()
-            service.execute_standardization.return_value = StandardizationResult(
-                run_id="child-run",
-                status="DONE",
-                next_action="DELIVER",
-                message="完成",
-                client={"client_name": "客户甲"},
-                rule_snapshot={"version": "rules-v1"},
-                summary={},
-                file_results=[],
-                stages={},
-                qc_client={},
-                business_summary={},
-                dataset={},
-                deliverable={},
-            )
+            service.retry_password.return_value = {
+                "contract_version": 1,
+                "run_id": "child-run",
+                "status": "DONE",
+                "next_action": "DELIVER",
+            }
             argv = [
-                "repair_coordinator.py",
+                "orchestrator.py",
                 "retry-password",
                 "--run-dir",
                 str(parent),
@@ -558,36 +551,36 @@ class StatementServiceTests(unittest.TestCase):
             ]
             output = io.StringIO()
             with (
-                mock.patch.object(coordinator_cli, "StatementService", return_value=service),
+                mock.patch.object(orchestrator_cli, "StatementService", return_value=service),
+                mock.patch.object(orchestrator_cli, "_routing_rules", return_value=mock.sentinel.rules),
                 mock.patch.object(sys, "argv", argv),
                 mock.patch.object(sys, "stdin", io.StringIO("secret\n")),
                 mock.patch.object(sys, "stdout", output),
             ):
-                self.assertEqual(coordinator_cli.main(), 0)
+                self.assertEqual(orchestrator_cli.main(), 0)
 
             self.assertNotIn("secret", argv)
             self.assertEqual(json.loads(output.getvalue())["next_action"], "DELIVER")
-            request = service.execute_standardization.call_args.args[0]
-            self.assertEqual(request.parent_run_id, "parent-run")
-            self.assertEqual(request.files[0].file_name, "加密流水.pdf")
-            self.assertEqual(request.files[0].open_password, "secret")
-            self.assertNotIn("secret", repr(request.files[0]))
+            kwargs = service.retry_password.call_args.kwargs
+            self.assertEqual(kwargs["file_name"], "加密流水.pdf")
+            self.assertEqual(kwargs["password"], "secret")
+            self.assertIs(kwargs["rules"], mock.sentinel.rules)
 
-    def test_coordinator_submit_advances_without_returning_receipt(self):
+    def test_orchestrator_resume_delegates_to_statement_service(self):
         with tempfile.TemporaryDirectory() as tmp:
             run = Path(tmp) / "runs" / "parent-run"
             run.mkdir(parents=True)
-            coordinator = mock.Mock()
-            coordinator.run_dir = run.resolve()
-            coordinator.submit.return_value = {
+            service = mock.Mock()
+            service.resume_repair.return_value = {
                 "contract_version": 1,
                 "run_id": "parent-run",
-                "status": "REQUEST_USER",
+                "status": "ERROR",
+                "next_action": "REQUEST_USER",
                 "message": "需要补充信息",
             }
             argv = [
-                "repair_coordinator.py",
-                "submit",
+                "orchestrator.py",
+                "resume",
                 "--run-dir",
                 str(run),
                 "--request-id",
@@ -600,27 +593,29 @@ class StatementServiceTests(unittest.TestCase):
             (Path(tmp) / "result.json").write_text("{}", encoding="utf-8")
             output = io.StringIO()
             with (
-                mock.patch.object(coordinator_cli, "RepairCoordinator", return_value=coordinator),
+                mock.patch.object(orchestrator_cli, "StatementService", return_value=service),
+                mock.patch.object(orchestrator_cli, "_routing_rules", return_value=mock.sentinel.rules),
                 mock.patch.object(sys, "argv", argv),
                 mock.patch.object(sys, "stdout", output),
             ):
-                self.assertEqual(coordinator_cli.main(), 0)
+                self.assertEqual(orchestrator_cli.main(), 0)
 
-            coordinator.submit.assert_called_once()
-            self.assertEqual(json.loads(output.getvalue())["status"], "REQUEST_USER")
+            service.resume_repair.assert_called_once()
+            result = json.loads(output.getvalue())
+            self.assertEqual(result["status"], "ERROR")
+            self.assertEqual(result["next_action"], "REQUEST_USER")
 
-    def test_coordinator_submit_rejects_prewrite_inside_run(self):
+    def test_orchestrator_resume_rejects_prewrite_inside_run(self):
         with tempfile.TemporaryDirectory() as tmp:
             run = Path(tmp) / "runs" / "parent-run"
             run.mkdir(parents=True)
             result_path = run / "repair" / "attempt-01" / "repair_result.json"
             result_path.parent.mkdir(parents=True)
             result_path.write_text("{}", encoding="utf-8")
-            coordinator = mock.Mock()
-            coordinator.run_dir = run.resolve()
+            service = mock.Mock()
             argv = [
-                "repair_coordinator.py",
-                "submit",
+                "orchestrator.py",
+                "resume",
                 "--run-dir",
                 str(run),
                 "--request-id",
@@ -631,59 +626,43 @@ class StatementServiceTests(unittest.TestCase):
                 str(result_path),
             ]
             with (
-                mock.patch.object(coordinator_cli, "RepairCoordinator", return_value=coordinator),
+                mock.patch.object(orchestrator_cli, "StatementService", return_value=service),
                 mock.patch.object(sys, "argv", argv),
                 self.assertRaisesRegex(ValueError, "Run 目录外"),
             ):
-                coordinator_cli.main()
-            coordinator.submit.assert_not_called()
+                orchestrator_cli.main()
+            service.resume_repair.assert_not_called()
 
-    def test_coordinator_auto_starts_child_and_returns_child_run_result(self):
+    def test_orchestrator_resume_returns_child_run_result(self):
         with tempfile.TemporaryDirectory() as tmp:
             run = Path(tmp) / "runs" / "parent-run"
             run.mkdir(parents=True)
-            coordinator = SimpleNamespace(
-                run_dir=run,
-                run_id="parent-run",
-                repair_root=run / "repair" / "attempt-01",
-            )
-            coordinator.repair_root.mkdir(parents=True)
-            snapshot = coordinator.repair_root / "repair_result.json"
-            snapshot.write_text('{"status":"REPAIRED","outputs":[]}', encoding="utf-8")
-            outcome = {
-                "repair_result_ref": "repair/attempt-01/repair_result.json",
-                "repair_result_sha256": "sha256-test",
-            }
-            child = run.parent / "child-run"
-            child.mkdir()
             service = mock.Mock()
-            service.execute_standardization.return_value = StandardizationResult(
-                run_id="child-run",
-                status="DONE",
-                next_action="DELIVER",
-                message="完成",
-                client={"client_name": "客户甲"},
-                rule_snapshot={"version": "rules-v1"},
-                summary={},
-                file_results=[],
-                stages={},
-                qc_client={},
-                business_summary={},
-                dataset={},
-                deliverable={},
-            )
+            service.resume_repair.return_value = {
+                "contract_version": 1,
+                "run_id": "child-run",
+                "status": "DONE",
+                "next_action": "DELIVER",
+            }
+            result_file = Path(tmp) / "result.json"
+            result_file.write_text("{}", encoding="utf-8")
+            argv = [
+                "orchestrator.py", "resume", "--run-dir", str(run),
+                "--request-id", "request-1", "--session-id", "repair-session",
+                "--result", str(result_file),
+            ]
+            output = io.StringIO()
             with (
-                mock.patch.object(coordinator_cli, "StatementService", return_value=service),
+                mock.patch.object(orchestrator_cli, "StatementService", return_value=service),
+                mock.patch.object(orchestrator_cli, "_routing_rules", return_value=mock.sentinel.rules),
+                mock.patch.object(sys, "argv", argv),
+                mock.patch.object(sys, "stdout", output),
             ):
-                result = coordinator_cli._start_child_run(coordinator, outcome)
-                repeated = coordinator_cli._start_child_run(coordinator, outcome)
+                self.assertEqual(orchestrator_cli.main(), 0)
 
+            result = json.loads(output.getvalue())
             self.assertEqual(result["next_action"], "DELIVER")
-            self.assertEqual(repeated["run_id"], result["run_id"])
-            self.assertEqual(repeated["next_action"], result["next_action"])
-            service.execute_standardization.assert_called_once()
-            request = service.execute_standardization.call_args.args[0]
-            self.assertEqual(request.parent_run_id, "parent-run")
+            service.resume_repair.assert_called_once()
 
     def test_repair_result_snapshot_creates_isolated_child_run(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -716,14 +695,27 @@ class StatementServiceTests(unittest.TestCase):
             repaired_sha256 = hashlib.sha256(repaired.read_bytes()).hexdigest()
             snapshot = attempt / "repair_result.json"
             snapshot.write_text(json.dumps({
-                "status": "REPAIRED",
-                "outputs": [{
-                    "file_id": file_id,
-                    "source_md5": file_id,
-                    "standardized_csv": "standardized/流水__standardized.csv",
-                    "row_count": 1,
-                    "sha256": repaired_sha256,
-                }],
+                "contract_version": 1,
+                "run_id": "parent-run",
+                "status": "DONE",
+                "next_action": "RESUME",
+                "reason_code": "",
+                "artifact_refs": [],
+                "context_ref": "",
+                "message": "",
+                "result": {
+                    "type": "REPAIR_RESULT",
+                    "attempt": 1,
+                    "stage_id": "stage_1_standardize",
+                    "role": "repair",
+                    "outputs": [{
+                        "file_id": file_id,
+                        "source_md5": file_id,
+                        "standardized_csv": "standardized/流水__standardized.csv",
+                        "row_count": 1,
+                        "sha256": repaired_sha256,
+                    }],
+                },
             }), encoding="utf-8")
             service = StatementService(root)
             child = service._create_pipeline(

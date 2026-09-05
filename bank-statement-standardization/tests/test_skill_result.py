@@ -10,18 +10,64 @@ if str(SKILL_ROOT) not in sys.path:
 
 from runtime import failure_policy as F
 from runtime import result_store as STORE
-from runtime.models import run_result as R
+from runtime.models import skill_result as R
 
 
-class RunResultTests(unittest.TestCase):
+class SkillResultTests(unittest.TestCase):
     def test_next_actions_have_one_enum_source(self):
         self.assertEqual(set(R.NEXT_ACTIONS), set(R.NextAction))
         self.assertEqual(R.NextAction.NEED_REPAIR.value, "NEED_REPAIR")
         self.assertEqual(R.NextAction.REQUEST_USER.value, "REQUEST_USER")
 
+    def test_run_status_is_a_strong_enum(self):
+        result = R.SkillResult("run-1", "DONE", R.NextAction.DELIVER)
+        self.assertIs(result.status, R.RunStatus.DONE)
+        with self.assertRaises(ValueError):
+            R.SkillResult("run-2", "NEED_REPAIR", R.NextAction.NEED_REPAIR)
+
+    def test_skill_result_rejects_unknown_contract_version(self):
+        with self.assertRaisesRegex(ValueError, "contract_version"):
+            R.SkillResult(
+                "run-1",
+                R.RunStatus.ERROR,
+                R.NextAction.REPORT_ERROR,
+                contract_version=2,
+            )
+
     def test_execution_plan_is_a_supported_entry_action(self):
-        result = R.RunResult("run-1", "READY", R.NextAction.EXECUTE_PIPELINE)
+        result = R.SkillResult("run-1", "RUNNING", R.NextAction.EXECUTE_PIPELINE)
         self.assertEqual(result.next_action, "EXECUTE_PIPELINE")
+
+    def test_status_and_next_action_combination_is_enforced(self):
+        valid = (
+            ("DONE", "DELIVER"),
+            ("RUNNING", "EXECUTE_PIPELINE"),
+            ("RUNNING", "REPORT_ERROR"),
+            ("ERROR", "REQUEST_USER"),
+            ("BLOCKED", "REQUEST_USER"),
+            ("ERROR", "NEED_REPAIR"),
+            ("DONE", "RESUME"),
+            ("ERROR", "REPORT_ERROR"),
+        )
+        for status, next_action in valid:
+            with self.subTest(status=status, next_action=next_action):
+                R.SkillResult(
+                    "run-1",
+                    status,
+                    next_action,
+                    result={"type": "REPAIR_RESULT"} if next_action == "RESUME" else {},
+                )
+
+        invalid = (
+            ("DONE", "REQUEST_USER"),
+            ("BLOCKED", "DELIVER"),
+            ("RUNNING", "NEED_REPAIR"),
+            ("ERROR", "EXECUTE_PIPELINE"),
+        )
+        for status, next_action in invalid:
+            with self.subTest(status=status, next_action=next_action):
+                with self.assertRaisesRegex(ValueError, "组合无效"):
+                    R.SkillResult("run-1", status, next_action)
 
     def test_password_exception_type_is_classified_even_without_message(self):
         class PDFPasswordIncorrect(Exception):
@@ -94,23 +140,23 @@ class RunResultTests(unittest.TestCase):
                 "message": "done",
                 "deliverables": ["a.xlsx"],
             })
-            stored = R.RunResult.from_pipeline_result(STORE.load_pipeline_result(tmp)).to_dict()
+            stored = R.SkillResult.from_pipeline_result(STORE.load_pipeline_result(tmp)).to_dict()
             self.assertEqual(stored["next_action"], "DELIVER")
             self.assertEqual(stored["artifact_refs"], ["a.xlsx"])
             self.assertNotIn("action", stored)
             self.assertNotIn("summary", stored)
 
-    def test_run_result_serializes_action_only_when_present(self):
-        result = R.RunResult(
+    def test_skill_result_serializes_action_only_when_present(self):
+        result = R.SkillResult(
             "run-1",
             "ERROR",
             R.NextAction.NEED_REPAIR,
-            action={"handler": "repair_coordinator", "operation": "submit"},
+            action={"handler": "orchestrator", "operation": "resume"},
         )
-        self.assertEqual(result.to_dict()["action"]["operation"], "submit")
+        self.assertEqual(result.to_dict()["action"]["operation"], "resume")
 
-    def test_run_result_serializes_delivery_summary_only_when_present(self):
-        result = R.RunResult(
+    def test_skill_result_serializes_delivery_summary_only_when_present(self):
+        result = R.SkillResult(
             "run-1",
             "DONE",
             R.NextAction.DELIVER,

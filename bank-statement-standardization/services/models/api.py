@@ -13,6 +13,8 @@ import tempfile
 from typing import Any, Mapping
 import zipfile
 
+from runtime.models.skill_result import RunStatus
+
 from .dataset import DatasetTableDTO, StandardizationDatasetDTO
 
 
@@ -52,7 +54,7 @@ class StandardizationResult:
     """同步标准化的唯一公开结果；dataset 在进程内可直接持有 DataFrame。"""
 
     run_id: str
-    status: str
+    status: RunStatus
     next_action: str
     message: str
     client: Mapping[str, Any]
@@ -64,6 +66,7 @@ class StandardizationResult:
     business_summary: Mapping[str, Any]
     dataset: StandardizationDatasetDTO
     deliverable: Mapping[str, Any]
+    action: Mapping[str, Any] = field(default_factory=dict)
     parent_run_id: str = ""
     reason_code: str = ""
     artifact_refs: tuple[str, ...] = ()
@@ -72,6 +75,7 @@ class StandardizationResult:
     error: str | None = None
 
     def __post_init__(self) -> None:
+        object.__setattr__(self, "status", RunStatus(self.status))
         if not isinstance(self.dataset, StandardizationDatasetDTO):
             object.__setattr__(
                 self,

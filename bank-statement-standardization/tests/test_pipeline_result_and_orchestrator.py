@@ -19,7 +19,7 @@ spec.loader.exec_module(orchestrator)
 
 from runtime import runner as runner_runtime  # noqa: E402
 from runtime import result_store as result_store  # noqa: E402
-from runtime.models import PipelineExecutionResult, RunResult  # noqa: E402
+from runtime.models import PipelineExecutionResult, SkillResult  # noqa: E402
 from services.result_mapper import build_standardization_result  # noqa: E402
 
 
@@ -28,7 +28,7 @@ def stored_pipeline(runner):
 
 
 def stored_run_result(runner):
-    return RunResult.from_pipeline_result(stored_pipeline(runner)).to_dict()
+    return SkillResult.from_pipeline_result(stored_pipeline(runner)).to_dict()
 
 
 def runner_args(run_root, folder, *, client, client_arg_provided=False, parent_run_id=""):
@@ -299,13 +299,32 @@ class PipelineResultAndOrchestratorTest(unittest.TestCase):
                 stage_results=execution.file_results,
                 attempts=runner.pipeline_state.get("attempts") or {},
             )
-            self.assertEqual(public["status"], "NEED_REPAIR")
+            self.assertEqual(public["status"], "ERROR")
             self.assertEqual(public["next_action"], "NEED_REPAIR")
-            self.assertEqual(public["run_status"], "ERROR")
-            self.assertEqual(public["result"]["status"], "ERROR")
-            self.assertEqual(public["role"], "repair")
-            self.assertEqual(public["action"]["operation"], "submit")
-            self.assertEqual(public["request"]["failed_files"][0]["file_id"], file_id)
+            self.assertNotIn("run_status", public)
+            self.assertEqual(public["action"]["handler"], "orchestrator")
+            self.assertEqual(public["action"]["operation"], "resume")
+            self.assertNotIn("request", public)
+            self.assertEqual(public["reason_code"], "MAPPING_FAILED")
+            self.assertEqual(public["result"]["type"], "REPAIR_REQUEST")
+            self.assertEqual(public["result"]["role"], "repair")
+            self.assertEqual(public["result"]["failed_files"][0]["name"], "流水.csv")
+            request_path = Path(public["result"]["request_ref"])
+            self.assertEqual(
+                json.loads(request_path.read_text(encoding="utf-8"))["failed_files"][0]["file_id"],
+                file_id,
+            )
+            template = json.loads((
+                SKILL_ROOT / "harness" / "protocols" / "v1"
+                / "skill-result.template.json"
+            ).read_text(encoding="utf-8"))
+            descriptions = json.loads((
+                SKILL_ROOT / "harness" / "protocols" / "v1"
+                / "protocol-enums.json"
+            ).read_text(encoding="utf-8"))["SkillResult"]
+            self.assertFalse(set(descriptions["required_fields"]) - set(public))
+            self.assertFalse(set(public) - set(template))
+            self.assertLess(len(json.dumps(public, ensure_ascii=False)), 2048)
 
     def test_password_failure_requests_user_without_ai_fallback(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -330,6 +349,55 @@ class PipelineResultAndOrchestratorTest(unittest.TestCase):
             self.assertEqual(result["action"]["file_refs"], ["加密流水.pdf"])
             self.assertEqual(result["action"]["input_transport"], "stdin")
             self.assertFalse((Path(runner.run_dir) / "repair").exists())
+
+    def test_request_user_public_result_keeps_action_without_pipeline_payload(self):
+        action = {
+            "handler": "orchestrator",
+            "operation": "retry-password",
+            "file_refs": ["加密流水.pdf"],
+            "input_transport": "stdin",
+        }
+        public = runner_runtime.compact_public_result({
+            "run_id": "run-password",
+            "status": "ERROR",
+            "next_action": "REQUEST_USER",
+            "reason_code": "INPUT_PASSWORD_REQUIRED",
+            "message": "文件需要打开密码",
+            "action": action,
+            "file_results": [{
+                "file_name": "加密流水.pdf",
+                "status": "ERROR",
+                "qc_file": {"rules": {"unused": "large payload"}},
+            }],
+            "stages": {"stage_1": {"status": "ERROR"}},
+            "qc": {"status": "PASS"},
+        })
+
+        self.assertEqual(public["action"], action)
+        self.assertEqual(public["result"], {
+            "type": "FAILURE_DETAILS",
+            "failed_files": [{
+            "name": "加密流水.pdf",
+            "status": "ERROR",
+            }],
+        })
+        self.assertNotIn("file_results", public)
+        self.assertNotIn("stages", public)
+        self.assertNotIn("qc", public)
+
+    def test_public_result_rejects_unknown_next_action(self):
+        with self.assertRaisesRegex(ValueError, "next_action"):
+            runner_runtime.compact_public_result({
+                "status": "ERROR",
+                "next_action": "UNSUPPORTED",
+            })
+
+    def test_public_result_rejects_runtime_only_next_action(self):
+        with self.assertRaisesRegex(ValueError, "Runtime 内部动作"):
+            runner_runtime.compact_public_result({
+                "status": "RUNNING",
+                "next_action": "EXECUTE_PIPELINE",
+            })
 
     def test_repair_attempt_limit_routes_to_maintainer(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -362,7 +430,7 @@ class PipelineResultAndOrchestratorTest(unittest.TestCase):
             )
 
             result = stored_run_result(runner)
-            self.assertEqual(result["next_action"], "MAINTAINER_REQUIRED")
+            self.assertEqual(result["next_action"], "REPORT_ERROR")
             self.assertIn("次数已达上限", result["message"])
 
     def test_downstream_failure_does_not_record_ai_fallback(self):
@@ -395,7 +463,7 @@ class PipelineResultAndOrchestratorTest(unittest.TestCase):
                 self.assertNotIn("ai_fallback_used", stage)
                 self.assertNotIn("ai_fallback_artifacts", stage)
                 self.assertFalse((Path(runner.run_dir) / "repair").exists())
-                result = RunResult.from_pipeline_result(pipeline_result).to_dict()
+                result = SkillResult.from_pipeline_result(pipeline_result).to_dict()
                 self.assertEqual(result["next_action"], "REPORT_ERROR")
                 self.assertEqual(result["reason_code"], "DOWNSTREAM_STAGE_FAILURE")
                 events = Path(runner.event_path).read_text(encoding="utf-8")
@@ -500,18 +568,25 @@ class PipelineResultAndOrchestratorTest(unittest.TestCase):
             result_path.write_text(json.dumps({
                 "contract_version": 1,
                 "run_id": parent.run_id,
-                "attempt": 1,
-                "stage_id": "stage_1_standardize",
-                "role": "repair",
-                "status": "REPAIRED",
-                "outputs": [{
-                    "file_id": file_id,
-                    "source_md5": file_id,
-                    "standardized_csv": "standardized/交通银行__standardized.csv",
-                    "row_count": 1,
-                    "sha256": hashlib.sha256(repaired.read_bytes()).hexdigest(),
-                }],
+                "status": "DONE",
+                "next_action": "RESUME",
+                "reason_code": "",
+                "artifact_refs": [],
+                "context_ref": "",
                 "message": "",
+                "result": {
+                    "type": "REPAIR_RESULT",
+                    "attempt": 1,
+                    "stage_id": "stage_1_standardize",
+                    "role": "repair",
+                    "outputs": [{
+                        "file_id": file_id,
+                        "source_md5": file_id,
+                        "standardized_csv": "standardized/交通银行__standardized.csv",
+                        "row_count": 1,
+                        "sha256": hashlib.sha256(repaired.read_bytes()).hexdigest(),
+                    }],
+                },
             }, ensure_ascii=False), encoding="utf-8")
 
             args = runner_args(

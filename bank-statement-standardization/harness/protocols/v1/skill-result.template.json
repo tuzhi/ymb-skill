@@ -1,0 +1,16 @@
+{
+  "contract_version": 1,
+  "run_id": "",
+  "status": "",
+  "next_action": "",
+  "reason_code": "",
+  "artifact_refs": [],
+  "context_ref": "",
+  "message": "",
+  "action": {},
+  "summary": {},
+  "result": {},
+  "client_name": "",
+  "exit_code": 0,
+  "error": null
+}

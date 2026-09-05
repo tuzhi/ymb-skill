@@ -103,6 +103,16 @@ class InputRouterTests(unittest.TestCase):
 
         self.assertEqual(captured, [("locked.pdf", {"open_password": "secret"})])
 
+    def test_pdfplumber_password_wrapper_restores_password_exception(self):
+        from pdfminer.pdfdocument import PDFPasswordIncorrect
+        from pdfplumber.utils.exceptions import PdfminerException
+        from ymb_standardization_core.readers import pdf_input
+
+        wrapped = PdfminerException(PDFPasswordIncorrect())
+        with mock.patch("pdfplumber.open", side_effect=wrapped):
+            with self.assertRaises(PDFPasswordIncorrect):
+                pdf_input._open_pdf("locked.pdf")
+
     def test_unmatched_excel_exposes_only_structural_routing_evidence(self):
         module = load_input_router()
         rows = [

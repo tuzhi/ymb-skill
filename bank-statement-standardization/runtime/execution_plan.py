@@ -12,7 +12,7 @@ import re
 import time
 import uuid
 
-from .models.run_result import CONTRACT_VERSION, NextAction
+from .models.skill_result import CONTRACT_VERSION, NextAction
 from . import result_store as RS
 
 

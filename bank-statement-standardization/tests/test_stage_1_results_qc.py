@@ -14,7 +14,7 @@ if str(SKILL_ROOT) not in sys.path:
 
 from runtime import runner as runner_runtime  # noqa: E402
 from runtime import result_store as result_store  # noqa: E402
-from runtime.models import RunResult  # noqa: E402
+from runtime.models import SkillResult  # noqa: E402
 
 
 def runner_args(run_root, folder, *, client="测试客户", parent_run_id=""):
@@ -99,13 +99,16 @@ class StageOneResultsAndQCTest(unittest.TestCase):
                 runner.stages["stage_1_standardize"],
                 RuntimeError("阶段一存在失败文件"),
             )
-            run_result = RunResult.from_pipeline_result(json.loads(
+            run_result = SkillResult.from_pipeline_result(json.loads(
                 Path(runner.pipeline_result_path).read_text(encoding="utf-8")
             )).to_dict()
             self.assertEqual(run_result["next_action"], "NEED_REPAIR")
             public = runner_runtime.public_result(run_result, runner.run_dir)
+            request = json.loads(
+                Path(public["result"]["request_ref"]).read_text(encoding="utf-8")
+            )
             self.assertEqual(
-                public["request"]["input_refs"],
+                request["input_refs"],
                 ["input/失败.pdf"],
             )
 

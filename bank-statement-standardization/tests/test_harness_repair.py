@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 import sys
+from unittest import mock
 
 
 SKILL_ROOT = Path(__file__).resolve().parents[1]
@@ -13,12 +14,18 @@ for path in (SKILL_ROOT, CORE_PACKAGE):
     if str(path) not in sys.path:
         sys.path.insert(0, str(path))
 
-from harness.coordinator import RepairCoordinator
-from harness.protocols import normalize_protocol, protocol_path
-from runtime.models.run_result import NextAction
+from harness.repair_handoff import accept_repair_result, prepare_repair_handoff, sha256
+from runtime.models.skill_result import NextAction
+from services.models import StandardizationResult
+from services.statement_service import StatementService
 
 
 class HarnessRepairTests(unittest.TestCase):
+    @staticmethod
+    def _prepare(run):
+        handoff = prepare_repair_handoff(run)
+        return handoff, handoff.request.to_dict()
+
     def _run(self, root: Path, *, attempt: int = 0) -> Path:
         run = root / f"run-{attempt + 1}"
         source = run / "input" / "流水.pdf"
@@ -88,27 +95,39 @@ class HarnessRepairTests(unittest.TestCase):
                 "row_count": rows,
                 "sha256": checksum,
             }]
-        return {
+        next_action = {
+            "REPAIRED": "RESUME",
+            "REQUEST_USER": "REQUEST_USER",
+            "MAINTAINER_REQUIRED": "REPORT_ERROR",
+        }[status]
+        payload = {
             "contract_version": 1,
             "run_id": request["run_id"],
-            "attempt": request["attempt"],
-            "stage_id": "stage_1_standardize",
-            "role": "repair",
-            "status": status,
-            "outputs": outputs,
+            "status": "DONE" if status == "REPAIRED" else "ERROR",
+            "next_action": next_action,
+            "reason_code": "",
+            "artifact_refs": [],
+            "context_ref": "",
             "message": message,
         }
+        if status == "REPAIRED":
+            payload["result"] = {
+                "type": "REPAIR_RESULT",
+                "attempt": request["attempt"],
+                "stage_id": "stage_1_standardize",
+                "role": "repair",
+                "outputs": outputs,
+            }
+        return payload
 
     def test_request_points_to_stage_results_raw_file_and_repair_prompt(self):
         with tempfile.TemporaryDirectory() as tmp:
             run = self._run(Path(tmp))
-            result = RepairCoordinator(run).decision()
-            request = result["request"]
+            handoff, request = self._prepare(run)
 
-            self.assertEqual(result["status"], NextAction.NEED_REPAIR)
             self.assertEqual(request["input_refs"], ["input/流水.pdf"])
             self.assertTrue(request["role_prompt_ref"].endswith("/roles/repair.md"))
-            self.assertEqual(request["output_contract_ref"], protocol_path("repair-result").as_posix())
+            self.assertNotIn("output_contract_ref", request)
             self.assertEqual(request["repair_dir"], (run / "repair" / "attempt-01").resolve().as_posix())
             self.assertEqual(request["failed_files"][0]["file_id"], request["failed_files"][0]["source_md5"])
             self.assertTrue((run / "repair" / "attempt-01" / "repair_request.json").is_file())
@@ -125,24 +144,25 @@ class HarnessRepairTests(unittest.TestCase):
             path.write_text(json.dumps(data), encoding="utf-8")
 
             with self.assertRaisesRegex(ValueError, "relative_path"):
-                RepairCoordinator(run).decision()
+                prepare_repair_handoff(run)
 
     def test_repaired_result_uses_fixed_attempt_directory(self):
         with tempfile.TemporaryDirectory() as tmp:
             run = self._run(Path(tmp))
-            coordinator = RepairCoordinator(run)
-            request = coordinator.decision()["request"]
+            handoff, request = self._prepare(run)
             repair_dir = Path(request["repair_dir"])
 
-            outcome = coordinator.submit(
+            outcome = accept_repair_result(
+                handoff,
                 request_id=request["request_id"],
                 session_id="repair-session-1",
                 payload=self._payload(request),
                 usage={"input_tokens": 100, "output_tokens": 20, "cached_input_tokens": 80},
             )
 
-            self.assertEqual(outcome["repair_result_ref"], "repair/attempt-01/repair_result.json")
-            self.assertTrue(outcome["repair_result_sha256"])
+            self.assertEqual(outcome.next_action, NextAction.RESUME)
+            self.assertTrue(handoff.result_path.is_file())
+            self.assertTrue(sha256(handoff.result_path))
             receipt = json.loads((repair_dir / "session-receipt.json").read_text(encoding="utf-8"))
             self.assertEqual(receipt["session_id"], "repair-session-1")
             self.assertEqual(receipt["measurement_status"], "available")
@@ -155,30 +175,31 @@ class HarnessRepairTests(unittest.TestCase):
             self.assertEqual(usage["output_tokens"], 20)
             self.assertEqual(usage["cached_input_tokens"], 80)
 
-    def test_submit_recovers_immutable_request_without_file_results(self):
+    def test_resume_recovers_immutable_request_without_file_results(self):
         with tempfile.TemporaryDirectory() as tmp:
             run = self._run(Path(tmp))
-            request = RepairCoordinator(run).decision()["request"]
+            handoff, request = self._prepare(run)
             path = run / "pipeline_result.json"
             data = json.loads(path.read_text(encoding="utf-8"))
             data.pop("file_results")
             path.write_text(json.dumps(data), encoding="utf-8")
 
-            outcome = RepairCoordinator(run).submit(
+            outcome = accept_repair_result(
+                handoff,
                 request_id=request["request_id"],
                 session_id="repair-session-restored-request",
                 payload=self._payload(request),
             )
 
-            self.assertEqual(outcome["repair_result_ref"], "repair/attempt-01/repair_result.json")
+            self.assertEqual(outcome.next_action, NextAction.RESUME)
 
     def test_partial_usage_is_not_treated_as_complete(self):
         with tempfile.TemporaryDirectory() as tmp:
             run = self._run(Path(tmp))
-            coordinator = RepairCoordinator(run)
-            request = coordinator.decision()["request"]
+            handoff, request = self._prepare(run)
 
-            coordinator.submit(
+            accept_repair_result(
+                handoff,
                 request_id=request["request_id"],
                 session_id="repair-session-with-partial-usage",
                 payload=self._payload(request),
@@ -194,10 +215,10 @@ class HarnessRepairTests(unittest.TestCase):
     def test_missing_usage_is_recorded_as_unavailable_not_zero(self):
         with tempfile.TemporaryDirectory() as tmp:
             run = self._run(Path(tmp))
-            coordinator = RepairCoordinator(run)
-            request = coordinator.decision()["request"]
+            handoff, request = self._prepare(run)
 
-            coordinator.submit(
+            accept_repair_result(
+                handoff,
                 request_id=request["request_id"],
                 session_id="repair-session-without-usage",
                 payload=self._payload(request),
@@ -217,12 +238,12 @@ class HarnessRepairTests(unittest.TestCase):
     def test_repaired_result_requires_all_failed_csv_outputs(self):
         with tempfile.TemporaryDirectory() as tmp:
             run = self._run(Path(tmp))
-            coordinator = RepairCoordinator(run)
-            request = coordinator.decision()["request"]
+            handoff, request = self._prepare(run)
             payload = self._payload(request)
-            payload["outputs"] = []
+            payload["result"]["outputs"] = []
             with self.assertRaisesRegex(ValueError, "标准化 CSV"):
-                coordinator.submit(
+                accept_repair_result(
+                    handoff,
                     request_id=request["request_id"],
                     session_id="repair-session-1",
                     payload=payload,
@@ -232,23 +253,24 @@ class HarnessRepairTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             for status, expected in (
                 ("REQUEST_USER", NextAction.REQUEST_USER),
-                ("MAINTAINER_REQUIRED", NextAction.MAINTAINER_REQUIRED),
+                ("MAINTAINER_REQUIRED", NextAction.REPORT_ERROR),
             ):
                 run = self._run(Path(tmp) / status)
-                coordinator = RepairCoordinator(run)
-                request = coordinator.decision()["request"]
-                outcome = coordinator.submit(
+                handoff, request = self._prepare(run)
+                outcome = accept_repair_result(
+                    handoff,
                     request_id=request["request_id"],
                     session_id=f"session-{status}",
                     payload=self._payload(request, status=status, message="需要处理"),
                 )
-                self.assertEqual(outcome["status"], expected)
-                self.assertEqual(outcome["message"], "需要处理")
+                self.assertEqual(outcome.status, "ERROR")
+                self.assertEqual(outcome.next_action, expected)
+                self.assertEqual(outcome.message, "需要处理")
 
     def test_request_id_ignores_absolute_run_path(self):
         with tempfile.TemporaryDirectory() as first_tmp, tempfile.TemporaryDirectory() as second_tmp:
-            first = RepairCoordinator(self._run(Path(first_tmp))).decision()["request"]
-            second = RepairCoordinator(self._run(Path(second_tmp))).decision()["request"]
+            _, first = self._prepare(self._run(Path(first_tmp)))
+            _, second = self._prepare(self._run(Path(second_tmp)))
             self.assertNotEqual(first["run_dir"], second["run_dir"])
             self.assertEqual(first["request_id"], second["request_id"])
 
@@ -256,39 +278,112 @@ class HarnessRepairTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             run = self._run(Path(tmp), attempt=2)
             with self.assertRaisesRegex(RuntimeError, "次数已达上限"):
-                RepairCoordinator(run)
+                prepare_repair_handoff(run)
 
     def test_protocol_rejects_unknown_fields(self):
-        with self.assertRaisesRegex(ValueError, "模板外字段"):
-            normalize_protocol("repair-result", {"unexpected": True})
+        payload = {
+            "contract_version": 1,
+            "run_id": "run-1",
+            "status": "BLOCKED",
+            "next_action": "REQUEST_USER",
+            "reason_code": "",
+            "artifact_refs": [],
+            "context_ref": "",
+            "message": "",
+            "unexpected": True,
+        }
+        with self.assertRaisesRegex(ValueError, "协议外字段"):
+            with tempfile.TemporaryDirectory() as tmp:
+                run = self._run(Path(tmp))
+                handoff, request = self._prepare(run)
+                payload["run_id"] = request["run_id"]
+                accept_repair_result(
+                    handoff,
+                    request_id=request["request_id"],
+                    session_id="repair-session-extra-field",
+                    payload=payload,
+                )
 
     def test_repair_result_rejects_mismatched_request_identity(self):
         with tempfile.TemporaryDirectory() as tmp:
             run = self._run(Path(tmp))
-            coordinator = RepairCoordinator(run)
-            request = coordinator.decision()["request"]
+            handoff, request = self._prepare(run)
             payload = self._payload(request)
             payload["run_id"] = "another-run"
 
             with self.assertRaisesRegex(ValueError, "契约身份"):
-                coordinator.submit(
+                accept_repair_result(
+                    handoff,
                     request_id=request["request_id"],
                     session_id="repair-session-wrong-run",
                     payload=payload,
                 )
 
-    def test_repair_result_has_no_unsupported_status(self):
+    def test_repair_result_has_no_unsupported_action(self):
         with tempfile.TemporaryDirectory() as tmp:
             run = self._run(Path(tmp))
-            coordinator = RepairCoordinator(run)
-            request = coordinator.decision()["request"]
+            handoff, request = self._prepare(run)
 
-            with self.assertRaisesRegex(ValueError, "status 无效"):
-                coordinator.submit(
+            payload = self._payload(request)
+            payload["status"] = "DONE"
+            payload["next_action"] = "DELIVER"
+            with self.assertRaisesRegex(ValueError, "next_action 无效"):
+                accept_repair_result(
+                    handoff,
                     request_id=request["request_id"],
                     session_id="repair-session-unsupported",
-                    payload=self._payload(request, status="UNSUPPORTED"),
+                    payload=payload,
                 )
+
+    def test_statement_service_resume_is_idempotent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            workspace = Path(tmp) / "workspace"
+            service = StatementService(workspace)
+            run = self._run(service.run_root)
+            handoff, request = self._prepare(run)
+            child_dir = service.run_root / "child-run"
+            child_dir.mkdir()
+            child_result = StandardizationResult(
+                run_id="child-run",
+                status="DONE",
+                next_action="DELIVER",
+                message="完成",
+                client={"client_name": "客户甲"},
+                rule_snapshot={"version": "rules-v1"},
+                summary={},
+                file_results=[],
+                stages={},
+                qc_client={},
+                business_summary={},
+                dataset={},
+                deliverable={},
+            )
+            payload = self._payload(request)
+
+            with mock.patch.object(
+                service,
+                "execute_standardization",
+                return_value=child_result,
+            ) as execute:
+                first = service.resume_repair(
+                    run,
+                    request_id=request["request_id"],
+                    session_id="repair-session-service",
+                    payload=payload,
+                    rules=mock.sentinel.rules,
+                )
+                second = service.resume_repair(
+                    run,
+                    request_id=request["request_id"],
+                    session_id="repair-session-service",
+                    payload=payload,
+                    rules=mock.sentinel.rules,
+                )
+
+            self.assertEqual(first["next_action"], "DELIVER")
+            self.assertEqual(second["run_id"], first["run_id"])
+            execute.assert_called_once()
+            self.assertTrue(handoff.launch_path.is_file())
 
 
 if __name__ == "__main__":

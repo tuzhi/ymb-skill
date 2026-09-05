@@ -156,6 +156,7 @@ def _pdf_password_candidates(open_password):
 def _open_pdf(path, open_password=None):
     import pdfplumber
     from pdfminer.pdfdocument import PDFPasswordIncorrect
+    from pdfplumber.utils.exceptions import PdfminerException
 
     last_error = None
     for password in _pdf_password_candidates(open_password):
@@ -165,6 +166,15 @@ def _open_pdf(path, open_password=None):
         except (UnicodeEncodeError, PDFPasswordIncorrect) as exc:
             last_error = exc
             continue
+        except PdfminerException as exc:
+            # pdfplumber 0.11.x 会把 PDFPasswordIncorrect 包装成一个自身
+            # message 为空的 PdfminerException。这里恢复底层异常，使 Runtime
+            # 能稳定归类为 INPUT_PASSWORD_REQUIRED，而不是进入 AI Repair。
+            cause = exc.__cause__ or (exc.args[0] if exc.args else None)
+            if isinstance(cause, PDFPasswordIncorrect):
+                last_error = cause
+                continue
+            raise
     if last_error:
         raise last_error
     return pdfplumber.open(path)

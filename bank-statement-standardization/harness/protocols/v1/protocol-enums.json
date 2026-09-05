@@ -1,0 +1,77 @@
+{
+  "contract_version": 1,
+  "SkillRequest": {
+    "target": {
+      "STANDARDIZE": "执行或继续银行流水标准化",
+      "REPAIR": "在全新隔离会话中处理一次 Stage 1 修复"
+    },
+    "operation": {
+      "RUN": "首次执行 target 指定的角色",
+      "RESUME": "根据上一份 SkillResult 的 action 和 result 继续执行"
+    },
+    "required_fields_by_operation": {
+      "RUN": ["contract_version", "target", "operation", "input_ref"],
+      "RESUME": ["contract_version", "target", "operation", "run_id", "action"]
+    }
+  },
+  "SkillResult": {
+    "required_fields": [
+      "contract_version",
+      "run_id",
+      "status",
+      "next_action",
+      "reason_code",
+      "artifact_refs",
+      "context_ref",
+      "message"
+    ],
+    "status": {
+      "RUNNING": "当前 Skill 执行尚未结束",
+      "DONE": "当前 Skill 或隔离角色已经完成",
+      "ERROR": "本次执行已形成失败结果",
+      "BLOCKED": "尚不具备开始或继续执行的输入条件"
+    },
+    "next_action": {
+      "DELIVER": "向用户交付 artifact_refs，并只使用 summary 回复",
+      "REQUEST_USER": "只按 message 请求用户补充信息",
+      "NEED_REPAIR": "以 result.request_ref 创建全新的隔离 Repair Agent",
+      "RESUME": "把 result 交回上一份 SkillResult.action 继续原 Skill",
+      "REPORT_ERROR": "报告 message、run_id 和 context_ref 后停止"
+    },
+    "reason_code": {
+      "": "未声明更具体的机器原因",
+      "INPUT_PASSWORD_REQUIRED": "加密文件需要打开密码",
+      "INPUT_PASSWORD_INVALID": "已提供的打开密码无效",
+      "INPUT_SOURCE_INVALID": "输入路径、文件类型或输入集合无效",
+      "ZERO_TRANSACTION_STATEMENT": "文件已识别但本期没有交易记录",
+      "ROUTE_UNMATCHED": "未唯一命中已发布解析规则",
+      "ROUTE_AMBIGUOUS": "同时命中多个解析规则",
+      "READER_FAILED": "Reader 无法读取文件或版式",
+      "TRANSFORM_FAILED": "表头、跨行或数据结构转换失败",
+      "MAPPING_FAILED": "原始字段无法映射到标准字段",
+      "VALIDATION_FAILED": "标准化结果未通过 Validator",
+      "QC_HARD_FAILURE": "原始文件或结果触发硬性质量门禁",
+      "EXECUTION_PLAN_INVALID": "执行计划无法创建、恢复或校验",
+      "PIPELINE_ALREADY_RUNNING": "同一输入已有正在运行的执行计划",
+      "UNKNOWN": "尚未归类的异常",
+      "DOWNSTREAM_STAGE_FAILURE": "Stage 2～4 等非 Stage 1 阶段失败"
+    },
+    "result_type": {
+      "REPAIR_REQUEST": "启动隔离 Repair 所需的 request_ref 与失败文件摘要",
+      "REPAIR_RESULT": "Repair 完成后的 attempt 与标准化 CSV 清单",
+      "FAILURE_DETAILS": "普通失败结果的文件摘要"
+    },
+    "allowed_status_by_next_action": {
+      "DELIVER": ["DONE"],
+      "REQUEST_USER": ["ERROR", "BLOCKED"],
+      "NEED_REPAIR": ["ERROR"],
+      "RESUME": ["DONE"],
+      "REPORT_ERROR": ["ERROR", "RUNNING"]
+    },
+    "required_fields_by_next_action": {
+      "DELIVER": ["summary"],
+      "NEED_REPAIR": ["action", "result"],
+      "RESUME": ["result"]
+    }
+  }
+}

@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Iterable, Mapping
 
-from .models.run_result import (
+from .models.skill_result import (
     NextAction,
     ReasonCode,
     RunDecision,

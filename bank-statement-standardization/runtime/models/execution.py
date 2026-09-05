@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Mapping
 
+from .skill_result import RunStatus
+
 
 @dataclass(frozen=True)
 class PipelineExecutionResult:
@@ -18,7 +20,7 @@ class PipelineExecutionResult:
     run_id: str
     client_name: str
     parent_run_id: str
-    status: str
+    status: RunStatus
     file_results: Mapping[str, Any]
     stages: Mapping[str, Any]
     qc: Mapping[str, Any]
@@ -29,3 +31,6 @@ class PipelineExecutionResult:
     tag_report: Mapping[str, Any] = field(default_factory=dict)
     dataset: Mapping[str, Any] = field(default_factory=dict)
     deliverable: Mapping[str, Any] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "status", RunStatus(self.status))

@@ -49,12 +49,22 @@ class PackageSkillTest(unittest.TestCase):
         )
         self.assertIn("PyYAML>=6,<7", requirements)
         self.assertIn(
-            "bank-statement-standardization/harness/coordinator.py",
+            "bank-statement-standardization/harness/repair_handoff.py",
             names,
         )
         self.assertIn(
             "bank-statement-standardization/harness/protocols/v1/"
-            "repair-result.template.json",
+            "skill-request.template.json",
+            names,
+        )
+        self.assertIn(
+            "bank-statement-standardization/harness/protocols/v1/"
+            "skill-result.template.json",
+            names,
+        )
+        self.assertIn(
+            "bank-statement-standardization/harness/protocols/v1/"
+            "protocol-enums.json",
             names,
         )
         self.assertIn(
@@ -101,9 +111,17 @@ class PackageSkillTest(unittest.TestCase):
         self.assertTrue(package_skill._is_included(Path("runtime/integrate.py")))
         self.assertTrue(package_skill._is_included(Path("runtime/qc.py")))
         self.assertTrue(package_skill._is_included(Path("services/statement_service.py")))
-        self.assertTrue(package_skill._is_included(Path("harness/coordinator.py")))
+        self.assertTrue(package_skill._is_included(Path("harness/repair_handoff.py")))
+        self.assertFalse((SKILL_ROOT / "harness" / "coordinator.py").exists())
+        self.assertFalse((SKILL_ROOT / "scripts" / "repair_coordinator.py").exists())
         self.assertTrue(package_skill._is_included(
-            Path("harness/protocols/v1/repair-result.template.json")
+            Path("harness/protocols/v1/skill-request.template.json")
+        ))
+        self.assertTrue(package_skill._is_included(
+            Path("harness/protocols/v1/skill-result.template.json")
+        ))
+        self.assertTrue(package_skill._is_included(
+            Path("harness/protocols/v1/protocol-enums.json")
         ))
         self.assertTrue(package_skill._is_included(Path("roles/repair.md")))
         self.assertTrue(package_skill._is_included(Path("agents/openai.yaml")))

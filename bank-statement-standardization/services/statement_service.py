@@ -5,7 +5,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Iterable
+from typing import Any, Iterable, Mapping
 import hashlib
 import os
 import shutil
@@ -17,7 +17,15 @@ from runtime.input_hints import consume_file_password_hints
 from runtime.input_snapshot import collect_input_files, prepare_input_snapshot
 from runtime import result_store as RS
 from runtime.models import PipelineExecutionResult
-from runtime.runner import PipelineRunner, load_parent_run_context
+from runtime.models import skill_result as R
+from runtime.runner import PipelineRunner, load_parent_run_context, public_result
+from runtime.result_store import atomic_write_json
+from harness.repair_handoff import (
+    accept_repair_result,
+    prepare_repair_handoff,
+    read_object,
+    sha256,
+)
 
 from .models import (
     InputFile,
@@ -245,6 +253,108 @@ class StatementService:
             )
         finally:
             shutil.rmtree(temporary, ignore_errors=True)
+
+    def resume_repair(
+        self,
+        parent_run_dir: str | os.PathLike[str],
+        *,
+        request_id: str,
+        session_id: str,
+        payload: Mapping[str, Any],
+        rules: RoutingRulesSnapshot,
+        usage: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """接收 Repair SkillResult，并在成功时幂等启动 Child Run。"""
+        run_dir = self._parent_run_dir(parent_run_dir)
+        handoff = prepare_repair_handoff(run_dir)
+        repair_result = accept_repair_result(
+            handoff,
+            request_id=request_id,
+            session_id=session_id,
+            payload=payload,
+            usage=usage,
+        )
+        if repair_result.next_action is not R.NextAction.RESUME:
+            return repair_result.to_dict()
+
+        checksum = sha256(handoff.result_path)
+        if handoff.launch_path.is_file():
+            launch = read_object(handoff.launch_path)
+            if launch.get("parent_run_id") != handoff.request.run_id:
+                raise RuntimeError("child_run_launch parent_run_id 不匹配")
+            if launch.get("repair_result_sha256") != checksum:
+                raise RuntimeError("child_run_launch Repair checksum 不匹配")
+            child_run_id = str(launch.get("child_run_id") or "")
+            if not child_run_id:
+                raise RuntimeError("child_run_launch 缺少 child_run_id")
+            child_dir = self.run_root / child_run_id
+            result = RS.read_json(child_dir / RS.CLI_RESULT_FILENAME, None)
+            if result is None:
+                result = R.SkillResult.from_pipeline_result(
+                    RS.load_pipeline_result(child_dir)
+                ).to_dict()
+        else:
+            service_result = self.execute_standardization(
+                StandardizationRequest(
+                    client_name=None,
+                    files=(),
+                    parent_run_id=handoff.request.run_id,
+                ),
+                rules,
+                repair_result_snapshot=handoff.result_path,
+                repair_result_sha256=checksum,
+            )
+            child_run_id = service_result.run_id
+            child_dir = self.run_root / child_run_id
+            result = service_result.to_summary_dict()
+            atomic_write_json(child_dir / RS.CLI_RESULT_FILENAME, result)
+            atomic_write_json(handoff.launch_path, {
+                "contract_version": 1,
+                "parent_run_id": handoff.request.run_id,
+                "repair_result_ref": handoff.result_path.relative_to(run_dir).as_posix(),
+                "repair_result_sha256": checksum,
+                "child_run_id": child_run_id,
+            })
+        return public_result(result, child_dir)
+
+    def retry_password(
+        self,
+        parent_run_dir: str | os.PathLike[str],
+        *,
+        file_name: str,
+        password: str,
+        rules: RoutingRulesSnapshot,
+    ) -> dict[str, Any]:
+        """用内存中的 PDF 密码启动确定性 Child Run。"""
+        run_dir = self._parent_run_dir(parent_run_dir)
+        if not password:
+            raise ValueError("密码不能为空")
+        relative = self._relative_upload_name(file_name)
+        source = run_dir / "input" / relative
+        service_result = self.execute_standardization(
+            StandardizationRequest(
+                client_name=None,
+                files=(InputFile(
+                    file_name=relative,
+                    file_path=str(source),
+                    open_password=password,
+                ),),
+                parent_run_id=run_dir.name,
+            ),
+            rules,
+        )
+        child_dir = self.run_root / service_result.run_id
+        result = service_result.to_summary_dict()
+        atomic_write_json(child_dir / RS.CLI_RESULT_FILENAME, result)
+        return public_result(result, child_dir)
+
+    def _parent_run_dir(self, value: str | os.PathLike[str]) -> Path:
+        run_dir = Path(value).expanduser().resolve()
+        if run_dir.parent != self.run_root.resolve():
+            raise ValueError("run_dir 必须是当前 Workspace runs/ 下的直接子目录")
+        if not run_dir.is_dir():
+            raise FileNotFoundError(f"Run 目录不存在：{run_dir}")
+        return run_dir
 
     @staticmethod
     def _copy_uploads(staging: Path, uploads: list[InputFile]) -> bool:

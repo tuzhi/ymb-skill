@@ -21,11 +21,24 @@ execute_standardization(
     request: StandardizationRequest,
     rules: RoutingRulesSnapshot,
 ) -> StandardizationResult
+
+resume_repair(
+    parent_run_dir,
+    request_id,
+    session_id,
+    payload,
+    rules,
+    usage=None,
+) -> dict
 ```
 
 `execute_standardization` 同步执行 Stage 1～4、QC 和 Validator。Run 启动时固定传入的规则快照，
 整个 Stage 1 不会因外部 YAML 变化而混用版本。正式任务和草稿测试使用同一个接口；
 上层传入正式或草稿的规则快照，并负责记录任务用途。
+
+`resume_repair` 接收隔离 Repair 会话返回的统一 `SkillResult`，校验父 Run、attempt、
+request_id、失败文件覆盖和 session 防重，然后幂等启动 Child Run。Repair CSV 的路径、
+SHA256、行数及标准字段不在 Service 重复验证，统一由 Child Run 的 Pipeline/Validator 验收。
 
 `workspace_path` 必须是绝对路径，例如 `/data/runner_workspace/{task_id}`。
 Service 初始化时建立 `input/`、`runs/`和 `bi_output/`；首次运行的
@@ -35,7 +48,7 @@ DTO 定义在 `models/`：
 
 - `InputFile(file_name, file_path, file_md5="", open_password=None)`
 - `StandardizationRequest(client_name, files, parent_run_id=None, remove_file_ids=())`
-- `StandardizationResult(run_id, status, next_action, message, client, rule_snapshot, summary, file_results, stages, qc_client, business_summary, dataset, deliverable)`
+- `StandardizationResult(run_id, status, next_action, message, client, rule_snapshot, summary, file_results, stages, qc_client, business_summary, dataset, deliverable, action={})`
 - `ServiceError(code, message, details={})`
 
 `StandardizationResult` 的完整目标结构示例见
@@ -45,6 +58,8 @@ DTO 定义在 `models/`：
 把 DataFrame 逐行编码并直接写入 ZIP，不在内存中构造完整 dict 或 JSON 字符串。
 
 `InputFile.open_password` 只在当前同步调用内存中存在，并转换为相对路径密码映射传给 Stage 1 Reader；不会生成密码提示文件，也不会进入结果 DTO、Run 日志或错误包。
+`StandardizationResult.action` 只描述当前 `next_action` 的确定性控制动作；CLI 对宿主仅返回该控制面、失败文件摘要及成功时的 `summary`，完整逐文件结果和 QC 继续保存在 `pipeline_result.json`。
+公开控制结果遵循 `harness/protocols/v1/skill-result.template.json`，枚举语义见同目录 `protocol-enums.json`：`status` 只使用 `RUNNING / DONE / ERROR / BLOCKED`，专家行为只由 `next_action` 决定。
 
 ## BiAnalysisService
 

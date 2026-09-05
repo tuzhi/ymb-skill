@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any, Mapping
 
 from runtime.models import PipelineExecutionResult
-from runtime.models.run_result import NextAction
+from runtime.models.skill_result import NextAction, RunStatus
 
 from .models import (
     FieldDistributionDTO,
@@ -245,7 +245,7 @@ def build_standardization_result(
     stages = _stages(execution.stages)
     return StandardizationResult(
         run_id=execution.run_id,
-        status=execution.status,
+        status=RunStatus(execution.status),
         next_action=str(run_result.get("next_action") or NextAction.REPORT_ERROR),
         message=str(run_result.get("message") or execution.error or ""),
         client={
@@ -262,6 +262,7 @@ def build_standardization_result(
         business_summary=_business_summary(integration, balance, tagging),
         dataset=StandardizationDatasetDTO.from_mapping(dataset),
         deliverable=dict(execution.deliverable or {}),
+        action=dict(run_result.get("action") or {}),
         parent_run_id=execution.parent_run_id,
         reason_code=str(run_result.get("reason_code") or ""),
         artifact_refs=tuple(str(item) for item in run_result.get("artifact_refs") or ()),

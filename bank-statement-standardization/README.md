@@ -5,7 +5,7 @@
 输出可直接用于授信尽调、
 贷后监测、风险排查、模型特征加工的可信数据。
 
-v1.4.12 采用 macOS/Windows 两个平台发行包、一个可选 WorkBuddy 专家包、一个确定性 Coordinator 和一个按需隔离 Repair Agent：
+v1.4.12 采用 macOS/Windows 两个平台发行包、一个可选 WorkBuddy 专家包和一个按需隔离 Repair Agent。Orchestrator 是唯一命令入口，StatementService 负责启动及恢复 Run：
 
 | 方式 | 适用环境 | 用什么 |
 | --- | --- | --- |
@@ -18,7 +18,7 @@ v1.4.12 采用 macOS/Windows 两个平台发行包、一个可选 WorkBuddy 专�
 
 ```
 bank-statement-standardization/
-├── SKILL.md                 # 极薄入口：执行程序并按 RunResult 路由
+├── SKILL.md                 # 极薄入口：执行程序并按 SkillResult 路由
 ├── agents/openai.yaml       # Skill UI 元数据
 ├── README.md                # 本文件
 ├── requirements.txt         # Skill 分发包兼容安装清单，由根目录 pyproject.toml 同步
@@ -26,10 +26,9 @@ bank-statement-standardization/
 ├── scripts/
 │   ├── run-posix.sh         # macOS/Linux 有限候选 Python 启动器
 │   ├── run-windows.cmd      # Windows 有限候选 Python 启动器
-│   ├── orchestrator.py      # ★ Skill 直接调用的唯一正式入口；输入、Run 幂等、状态与交付
-│   └── repair_coordinator.py # Repair 交接并自动启动 Child Run
-├── harness/                 # 确定性 Coordinator 与 Repair 契约
-├── roles/                   # 仅由 Coordinator 指定的新会话按需读取
+│   └── orchestrator.py      # ★ 唯一正式入口；RUN、RESUME、密码重试
+├── harness/                 # SkillRequest/SkillResult 协议与 Repair 交接数据
+├── roles/                   # 仅在 NEED_REPAIR 时由专家创建的新会话读取
 │   └── repair.md            # Stage 1 原文件诊断与当前 Run 标准化修复协议
 ├── runtime/                 # 确定性业务实现，不作为独立生产入口
 │   ├── standardize.py       # stage_1_standardize 运行时适配层
@@ -39,7 +38,7 @@ bank-statement-standardization/
 │   ├── deliverable.py       # stage_4_package，仅组装上游既有产物
 │   ├── validators.py        # 阶段一与最终交付验收
 │   ├── contracts.py         # 跨阶段公开契约
-│   └── models/run_result.py # DELIVER / REQUEST_USER / NEED_REPAIR / REPORT_ERROR
+│   └── models/skill_result.py # SkillResult 与动作、状态、原因枚举
 ├── tools/                   # 仓库维护工具，不进入 Skill 分发包
 │   ├── qa/                  # 支持矩阵、基准与全量测试工具
 │   ├── rules/               # tag_rules.csv 生成工具
@@ -53,7 +52,7 @@ bank-statement-standardization/
     └── tag_rules.csv        # 打标规则库（约7200条，由规则文档生成；可替换为机构规则库）
 ```
 
-主 `SKILL.md` 不引用或预读 `roles/`；只有 Coordinator 返回 `NEED_REPAIR` 时，`role_prompt_ref` 才指向 Repair 协议。仓库同级的 `workbuddy-experts/bank-statement-standardization-expert/` 是可选规划层定义，不进入 Skill zip；只有它负责创建一次性 Repair Agent。
+主 `SKILL.md` 不引用或预读 `roles/`；只有 Runtime 返回 `NEED_REPAIR` 时，`role_prompt_ref` 才指向 Repair 协议。仓库同级的 `workbuddy-experts/bank-statement-standardization-expert/` 是可选规划层定义，不进入 Skill zip；只有它负责创建一次性 Repair Agent。
 
 开发用大体积数据与源码分离，默认放在仓库同级的
 `../ymb-skill-data/{testdata,testoutput,原始流水数据}`。如需使用其他位置，设置
@@ -86,7 +85,7 @@ python scripts/orchestrator.py run --folder "/path/to/客户文件夹" \
 
 生产流程只通过 orchestrator 编排；`runtime/` 模块供 orchestrator 和专项测试调用，不再提供第二套流水线入口。
 
-每个 Run 以 `pipeline_result.json` 作为唯一结构化结果：它保存 Run 上下文、顶层最终决策、每个 Stage 的状态与耗时、`file_results`、`qc` 和最终 `deliverables`。新 Run 不再生成 `manifest.json`、`run_result.json`、`stage_1_results.json` 或 `qc_results.json`。`token_usage.json` 仅在 Repair 宿主实际提交用量后生成；它不代表入口会话的总 Token。默认不生成 `events.jsonl`、`receipts/`、`traceback.txt` 和诊断 ZIP；`--verbose` 开启事件/回执诊断，`--error-bundle-mode safe|full` 显式生成诊断包。正常 stdout 仍只输出紧凑 RunResult；成功 `DELIVER` 的 `summary` 已携带输入/处理文件数、QC 状态和至多 5 条去重告警，无需回读结果文件。
+每个 Run 以 `pipeline_result.json` 作为唯一结构化结果：它保存 Run 上下文、顶层最终决策、每个 Stage 的状态与耗时、`file_results`、`qc` 和最终 `deliverables`。新 Run 不再生成 `manifest.json`、`run_result.json`、`stage_1_results.json` 或 `qc_results.json`。`token_usage.json` 仅在 Repair 宿主实际提交用量后生成；它不代表入口会话的总 Token。默认不生成 `events.jsonl`、`receipts/`、`traceback.txt` 和诊断 ZIP；`--verbose` 开启事件/回执诊断，`--error-bundle-mode safe|full` 显式生成诊断包。正常 stdout 仍只输出紧凑 SkillResult；成功 `DELIVER` 的 `summary` 已携带输入/处理文件数、QC 状态和至多 5 条去重告警，无需回读结果文件。
 
 生产 Stage 1 默认开启严格 YAML 门禁：原始 PDF/Excel 必须唯一命中已发布 YAML，未命中或多命中会以 `BLOCKED` 结束，通用 Reader 结果仅供诊断，不进入正式产物和后续阶段。上游明确声明的 `__standardized.csv` 输入不受此限制。
 
@@ -96,12 +95,12 @@ python scripts/orchestrator.py run --folder "/path/to/客户文件夹" \
 
 ## Stage 1 按需 Repair
 
-1. Stage 1 出现可修复异常时，Orchestrator 内部调用 Coordinator，入口 stdout 直接返回 `NEED_REPAIR + request`，不需要专家先调用 `next`。
-2. 专家创建一个不继承主会话的 Repair Agent。Agent 从 `pipeline_result.json.file_results` 获取失败文件，并直接读取失败原文件、`roles/repair.md` 及其明示引用。
-3. Repair 自由选择解析方法，只在 `repair/attempt-N/standardized/` 写入当前失败文件的标准化 CSV，并返回紧凑 result；不改父 Run、正式 Skill、源码或 routing rules。
-4. 专家将 result 和宿主的真实 `sessionId` 提交给 Coordinator。Coordinator 检查契约、源文件 MD5、结果 checksum 和路径范围，然后自动启动 Child Run。
+1. Stage 1 出现可修复异常时，Runtime 写入不可变 RepairRequest，Orchestrator 直接返回 `NEED_REPAIR` 和 `request_ref`。
+2. 专家使用 `SkillRequest(target=REPAIR, operation=RUN, input_ref=result.request_ref)` 创建一个不继承主会话的 Repair Agent。Agent 读取 RepairRequest、失败原文件、`roles/repair.md` 及其明示引用。
+3. Repair 自由选择解析方法，只在 `repair/attempt-N/standardized/` 写入当前失败文件的标准化 CSV，并返回 `SkillResult(next_action=RESUME, result.type=REPAIR_RESULT)`；不改父 Run、正式 Skill、源码或 routing rules。
+4. 专家按原 `action` 把完整 SkillResult 和宿主真实 `sessionId` 提交给 Orchestrator `resume`；StatementService 校验交接身份并启动 Child Run。CSV 路径、checksum、行数和标准字段仍由原 Pipeline/Validator 统一验收。
 5. Child Run 复用父 Run 已成功文件，失败文件使用 Repair CSV，并执行原 Stage 1 Validator、QC 及 Stage 2～4；通过才 `DELIVER`，再失败则直接返回下一次 `NEED_REPAIR + request`，AI 修复最多两次。
-6. 密码问题不进入 AI；RunResult 的 `action` 声明 `retry-password`、候选文件和 stdin 传输，用户回复后创建确定性 Child Run。
+6. 密码问题不进入 AI；SkillResult 的 `action` 声明 `retry-password`、候选文件和 stdin 传输，用户回复后创建确定性 Child Run。
 
 ## 安装到各类大模型客户端（Skill 安装说明）
 

@@ -44,12 +44,12 @@ from runtime.input_snapshot import (
 )
 from runtime.input_hints import consume_file_password_hints
 from runtime.models import IntegrationContext, PipelineExecutionResult, StageResult
-from runtime.models import run_result as R
+from runtime.models import skill_result as R
 
 
-DONE = "DONE"
-ERROR = "ERROR"
-BLOCKED = "BLOCKED"
+DONE = R.RunStatus.DONE
+ERROR = R.RunStatus.ERROR
+BLOCKED = R.RunStatus.BLOCKED
 PENDING = "PENDING"
 LOCAL_TZ = timezone(timedelta(hours=8), "Asia/Shanghai")
 PIPELINE_RESULT_TEMPLATE_RELATIVE_PATH = os.path.join(
@@ -67,18 +67,16 @@ def now():
     return datetime.now(LOCAL_TZ).isoformat()
 
 
-def entry_result(decision, *, status="ERROR", context_ref=""):
+def entry_result(decision, *, status=R.RunStatus.ERROR, context_ref=""):
     """把统一 RunDecision 转为入口边界的紧凑 JSON。"""
-    return {
-        "run_id": "",
-        "status": status,
-        "next_action": decision.next_action,
-        "reason_code": decision.reason_code,
-        "artifact_refs": [],
-        "context_ref": context_ref,
-        "message": decision.message,
-        "contract_version": R.CONTRACT_VERSION,
-    }
+    return R.SkillResult(
+        run_id="",
+        status=status,
+        next_action=decision.next_action,
+        reason_code=decision.reason_code,
+        context_ref=context_ref,
+        message=decision.message,
+    ).to_dict()
 
 
 def validate_input_source(raw_folder):
@@ -108,42 +106,116 @@ def protocol_exit_status(result, fallback_status=1):
     if (
         isinstance(result, dict)
         and result.get("contract_version") == R.CONTRACT_VERSION
-        and result.get("next_action") in R.NEXT_ACTIONS
+        and result.get("next_action") in R.PUBLIC_NEXT_ACTIONS
     ):
         return 0
-    if isinstance(result, dict) and result.get("status") in {
-        "NEED_REPAIR",
-        "REQUEST_USER",
-        "MAINTAINER_REQUIRED",
-        "STOPPED",
-    }:
-        return 0
     return fallback_status
+
+
+def compact_public_result(result):
+    """裁剪统一 SkillResult；完整业务事实继续保存在 pipeline_result.json。"""
+    if not isinstance(result, dict):
+        raise TypeError("SkillResult 必须是 JSON object")
+    try:
+        next_action = R.NextAction(result.get("next_action"))
+    except ValueError as exc:
+        raise ValueError("SkillResult.next_action 无效") from exc
+    if next_action not in R.PUBLIC_NEXT_ACTIONS:
+        raise ValueError("SkillResult.next_action 不得使用 Runtime 内部动作")
+    delivery = next_action == R.NextAction.DELIVER
+    compact = R.SkillResult(
+        run_id=str(result.get("run_id") or ""),
+        status=R.RunStatus(result.get("status")),
+        next_action=next_action,
+        reason_code=R.ReasonCode(result.get("reason_code") or ""),
+        artifact_refs=tuple(str(item) for item in result.get("artifact_refs") or ()),
+        context_ref=str(result.get("context_ref") or ""),
+        message=str(result.get("message") or ""),
+        action=dict(result.get("action") or {}),
+        summary=dict(result.get("summary") or {}) if delivery else {},
+        result=dict(result.get("result") or {}),
+        contract_version=int(result.get("contract_version") or R.CONTRACT_VERSION),
+    ).to_dict()
+    if delivery and "summary" not in compact:
+        compact["summary"] = {}
+    compact.update(
+        (key, result[key])
+        for key in ("client_name", "exit_code", "error")
+        if key in result
+    )
+    failed_files = [
+        {
+            "name": str(item.get("file_name") or item.get("name") or ""),
+            "status": str(item.get("status") or ""),
+        }
+        for item in (
+            result.get("file_results") or result.get("failed_files") or ()
+        )
+        if isinstance(item, dict) and item.get("status") not in {"", "DONE"}
+    ]
+    if failed_files:
+        details = dict(compact.get("result") or {})
+        details.setdefault("type", "FAILURE_DETAILS")
+        details["failed_files"] = failed_files
+        compact["result"] = details
+    return compact
 
 
 def public_result(result, run_dir, *, stage_results=None, attempts=None):
     """把 NEED_REPAIR 原子推进为专家可直接消费的 Repair 请求。"""
     if isinstance(result, dict) and result.get("next_action") == R.NextAction.NEED_REPAIR:
-        from harness.coordinator import RepairCoordinator
+        from harness.repair_handoff import prepare_repair_handoff
 
-        decision = RepairCoordinator(
+        handoff = prepare_repair_handoff(
             run_dir,
             run_result=result,
             stage_results=stage_results,
             attempts=attempts,
-        ).decision()
+        )
+        request = handoff.request
         print(
-            f"[COORDINATOR][NEED_REPAIR] run_id={decision['run_id']} attempt={decision['attempt']}",
+            f"[REPAIR][NEED_REPAIR] run_id={request.run_id} attempt={request.attempt}",
             file=sys.stderr,
         )
-        # 保留 Coordinator 的 NEED_REPAIR 外层协议，同时携带规范业务结果。
-        return {
-            **decision,
+        failed_files = [
+            {
+                "name": str(item.get("name") or ""),
+                "status": str(item.get("status") or "ERROR"),
+                "input_ref": str(item.get("input_ref") or ""),
+                "reason_code": str(item.get("reason_code") or ""),
+                "message": str(item.get("message") or ""),
+            }
+            for item in request.failed_files
+            if isinstance(item, dict)
+        ]
+        # 完整 RepairRequest 已原子落盘。stdout 只返回调度必需字段，避免把
+        # PipelineResult 和 RepairRequest 重复内联后超过宿主 IPC 消息边界。
+        public = compact_public_result({
+            "contract_version": request.contract_version,
+            "run_id": request.run_id,
+            "status": R.RunStatus.ERROR,
             "next_action": R.NextAction.NEED_REPAIR,
-            "run_status": str(result.get("status") or "ERROR"),
-            "result": result,
+            "reason_code": result.get("reason_code") or "",
+            "artifact_refs": result.get("artifact_refs") or (),
+            "message": result.get("message") or "",
+            "context_ref": result.get("context_ref") or "",
+            "action": {
+                "handler": "orchestrator",
+                "entrypoint": os.path.join(SKILL_DIR, "scripts", "orchestrator.py"),
+                "operation": "resume",
+                "run_dir": handoff.run_dir.as_posix(),
+                "request_id": request.request_id,
+            },
+        })
+        public["result"] = {
+            "type": "REPAIR_REQUEST",
+            "attempt": request.attempt,
+            "role": request.role,
+            "request_ref": handoff.request_path.as_posix(),
+            "failed_files": failed_files,
         }
-    return result
+        return public
+    return compact_public_result(result)
 
 
 def safe_name(value):
@@ -368,8 +440,14 @@ class PipelineRunner:
             expected_sha256 = str(getattr(args, "repair_result_sha256", "") or "")
             if not expected_sha256 or sha256(source_path) != expected_sha256:
                 raise RuntimeError("Repair snapshot checksum 无效")
-            repair_result = read_json_if_exists(source_path, {})
-            if repair_result.get("status") != "REPAIRED" or not isinstance(repair_result.get("outputs"), list):
+            skill_result = read_json_if_exists(source_path, {})
+            repair_result = skill_result.get("result") or {}
+            if (
+                skill_result.get("status") != R.RunStatus.DONE
+                or skill_result.get("next_action") != R.NextAction.RESUME
+                or repair_result.get("type") != "REPAIR_RESULT"
+                or not isinstance(repair_result.get("outputs"), list)
+            ):
                 raise RuntimeError("Repair snapshot 结构无效")
             snapshot_dir = os.path.join(self.run_dir, "repair")
             os.makedirs(snapshot_dir, exist_ok=True)
@@ -424,7 +502,7 @@ class PipelineRunner:
             data = json.load(f)
         self.pipeline_state = self.sanitize_pipeline_result_template(data)
         self.stages = self.pipeline_state["stages"]
-        self.run_result = R.RunResult(
+        self.run_result = R.SkillResult(
             run_id=self.run_id,
             status="RUNNING",
             next_action=R.NextAction.EXECUTE_PIPELINE,
@@ -484,7 +562,7 @@ class PipelineRunner:
         summary=None,
     ):
         run_id = getattr(self, "run_id", os.path.basename(os.path.abspath(self.run_dir)))
-        result = R.RunResult(
+        result = R.SkillResult(
             run_id=run_id,
             status=status,
             next_action=next_action,
@@ -500,10 +578,10 @@ class PipelineRunner:
         self.write_pipeline_result()
         return self.run_result
 
-    def coordinator_action(self, operation, **extra):
+    def orchestrator_action(self, operation, **extra):
         action = {
-            "handler": "repair_coordinator",
-            "entrypoint": os.path.join(SKILL_DIR, "scripts", "repair_coordinator.py"),
+            "handler": "orchestrator",
+            "entrypoint": os.path.join(SKILL_DIR, "scripts", "orchestrator.py"),
             "operation": operation,
             "run_dir": os.path.realpath(self.run_dir),
         }
@@ -1761,7 +1839,7 @@ class PipelineRunner:
             ) >= F.DEFAULT_RETRY_POLICY.max_repair_attempts
         ):
             failure = R.RunDecision(
-                R.NextAction.MAINTAINER_REQUIRED,
+                R.NextAction.REPORT_ERROR,
                 failure.reason_code,
                 "AI 修复次数已达上限",
             )
@@ -1796,7 +1874,7 @@ class PipelineRunner:
                 R.ReasonCode.INPUT_PASSWORD_REQUIRED,
                 R.ReasonCode.INPUT_PASSWORD_INVALID,
             }:
-                action = self.coordinator_action(
+                action = self.orchestrator_action(
                     "retry-password",
                     file_refs=self.password_file_refs(failed_files),
                     input_transport="stdin",

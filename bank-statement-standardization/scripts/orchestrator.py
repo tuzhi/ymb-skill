@@ -8,6 +8,7 @@ import argparse
 import json
 import os
 import sys
+from pathlib import Path
 
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -15,7 +16,7 @@ SKILL_DIR = os.path.dirname(SCRIPT_DIR)
 if SKILL_DIR not in sys.path:
     sys.path.insert(0, SKILL_DIR)
 
-from runtime.models import run_result as _run_result  # noqa: E402
+from runtime.models import skill_result as _skill_result  # noqa: E402
 from runtime import execution_plan as _execution_plan  # noqa: E402
 from runtime import failure_policy as _failure_policy  # noqa: E402
 from runtime import runner as _runner_runtime  # noqa: E402
@@ -59,20 +60,35 @@ def _cli_result(result):
     """在 CLI 边界裁剪 SDK 结果，不产生第二套业务状态。"""
     value = result.to_summary_dict()
     value["client_name"] = str(result.client.get("client_name") or "")
-    value["rule_version"] = str(result.rule_snapshot.get("version") or "")
-    value["qc"] = value.pop("qc_client")
     value["exit_code"] = 0 if result.status == "DONE" else 1
-    for key in ("client", "rule_snapshot", "business_summary"):
-        value.pop(key)
+    return _runner_runtime.compact_public_result(value)
+
+
+def _read_object(path):
+    value = json.loads(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(value, dict):
+        raise ValueError("输入必须是 JSON object")
     return value
+
+
+def _workspace_from_run_dir(run_dir):
+    """由 `<workspace>/runs/<run_id>` 反向定位任务 Workspace。"""
+    resolved = Path(run_dir).expanduser().resolve()
+    if resolved.parent.name != "runs":
+        raise ValueError("run_dir 必须位于任务 Workspace 的 runs/ 下")
+    return resolved.parent.parent
 
 
 def main(argv=None):
     _runner_runtime.configure_console()
     parser = argparse.ArgumentParser(description="银行流水标准化正式生产编排器")
-    parser.add_argument("command", choices=["run"], help="正式执行流水线")
+    parser.add_argument(
+        "command",
+        choices=["run", "resume", "retry-password"],
+        help="启动、恢复 Repair，或提交 PDF 密码",
+    )
     parser.add_argument("--client", help="客户名称兼交付物归档名；未传时使用原始输入文件夹名称")
-    parser.add_argument("--folder", required=True)
+    parser.add_argument("--folder")
     parser.add_argument("--run-root", help="每次运行的独立归档目录，默认 ./runs")
     parser.add_argument("--account-type", choices=["对公", "个人", "未知"])
     parser.add_argument(
@@ -98,7 +114,62 @@ def main(argv=None):
     parser.add_argument("--run-id", help=argparse.SUPPRESS)
     parser.add_argument("--execution-plan-key", help=argparse.SUPPRESS)
     parser.add_argument("--attach-timeout-seconds", type=float, default=600, help=argparse.SUPPRESS)
+    parser.add_argument("--run-dir")
+    parser.add_argument("--request-id")
+    parser.add_argument("--session-id")
+    parser.add_argument("--result")
+    parser.add_argument("--usage")
+    parser.add_argument("--file", help="父 Run input/ 内的相对路径")
+    parser.add_argument(
+        "--password-stdin",
+        action="store_true",
+        help="从 stdin 读取一行密码，避免密码出现在命令行",
+    )
     args = parser.parse_args(argv)
+
+    if args.command in {"resume", "retry-password"}:
+        if not args.run_dir:
+            parser.error(f"{args.command} 需要 --run-dir")
+        run_dir = Path(args.run_dir).expanduser().resolve()
+        service = StatementService(_workspace_from_run_dir(run_dir))
+        if args.command == "resume":
+            missing = [
+                name
+                for name, value in {
+                    "--request-id": args.request_id,
+                    "--session-id": args.session_id,
+                    "--result": args.result,
+                }.items()
+                if not value
+            ]
+            if missing:
+                parser.error("resume 缺少参数：" + "、".join(missing))
+            result_path = Path(args.result).expanduser().resolve()
+            if run_dir == result_path or run_dir in result_path.parents:
+                raise ValueError("--result 必须位于 Run 目录外")
+            result = service.resume_repair(
+                run_dir,
+                request_id=args.request_id,
+                session_id=args.session_id,
+                payload=_read_object(result_path),
+                usage=_read_object(args.usage) if args.usage else {},
+                rules=_routing_rules(args),
+            )
+        else:
+            if not args.file or not args.password_stdin:
+                parser.error("retry-password 需要 --file 和 --password-stdin")
+            password = sys.stdin.readline().rstrip("\r\n")
+            result = service.retry_password(
+                run_dir,
+                file_name=args.file,
+                password=password,
+                rules=_routing_rules(args),
+            )
+        print(json.dumps(result, ensure_ascii=False, separators=(",", ":")))
+        return _runner_runtime.protocol_exit_status(result)
+
+    if not args.folder:
+        parser.error("run 需要 --folder")
 
     source, input_result = _runner_runtime.validate_input_source(args.folder)
     if input_result:
@@ -115,9 +186,9 @@ def main(argv=None):
             )
         except RuntimeError as exc:
             result = _runner_runtime.entry_result(
-                _run_result.RunDecision(
-                    _run_result.NextAction.REPORT_ERROR,
-                    _run_result.ReasonCode.EXECUTION_PLAN_INVALID,
+                _skill_result.RunDecision(
+                    _skill_result.NextAction.REPORT_ERROR,
+                    _skill_result.ReasonCode.EXECUTION_PLAN_INVALID,
                     str(exc),
                 ),
             )
@@ -130,12 +201,12 @@ def main(argv=None):
             result = {
                 "run_id": args.run_id,
                 "status": "RUNNING",
-                "next_action": _run_result.NextAction.REPORT_ERROR,
-                "reason_code": _run_result.ReasonCode.PIPELINE_ALREADY_RUNNING,
+                "next_action": _skill_result.NextAction.REPORT_ERROR,
+                "reason_code": _skill_result.ReasonCode.PIPELINE_ALREADY_RUNNING,
                 "artifact_refs": [],
                 "context_ref": "",
                 "message": "同一执行计划仍在运行；未创建重复 Run",
-                "contract_version": _run_result.CONTRACT_VERSION,
+                "contract_version": _skill_result.CONTRACT_VERSION,
             }
         public = _runner_runtime.public_result(result, run_dir)
         print(json.dumps(public, ensure_ascii=False, separators=(",", ":")))

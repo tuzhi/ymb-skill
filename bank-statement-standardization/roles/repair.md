@@ -20,9 +20,9 @@
 
 ## 输出
 
-严格按 `output_contract_ref` 返回一个 JSON object：
+严格按 `../harness/protocols/v1/skill-result.template.json` 返回一个 `SkillResult` JSON object：
 
-- 所有状态都原样返回 request 的 `run_id/attempt`；
-- `REPAIRED`：`outputs` 为所有失败文件的标准化 CSV，逐项填写 `file_id`、`source_md5`、相对 `standardized_csv`、`row_count` 和文件 `sha256`；
-- `REQUEST_USER`：需要用户补充文件或信息；
-- `MAINTAINER_REQUIRED`：当前输入超出单次文件修复能力，必须由维护者处理。
+- 修复完成：返回 `status=DONE`、`next_action=RESUME`；`result.type=REPAIR_RESULT`，并在 `result` 中原样返回 request 的 `attempt/stage_id/role`。`result.outputs` 必须覆盖所有失败文件，逐项填写 `file_id`、`source_md5`、相对 `standardized_csv`、`row_count` 和文件 `sha256`。
+- 需要用户补充：返回 `status=ERROR`、`next_action=REQUEST_USER`，只在 `message` 说明所需信息，不返回 `result`。
+- 超出单次文件修复能力：返回 `status=ERROR`、`next_action=REPORT_ERROR`，只在 `message` 说明维护者需要处理的内容，不返回 `result`。
+- 所有结果均原样返回 request 的 `run_id`；不得返回 `DELIVER` 或 `NEED_REPAIR`。
