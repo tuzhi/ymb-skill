@@ -24,7 +24,6 @@ from ymb_standardization_core.transforms import (
     annotate_payment_order_state,
     apply_reader_options,
     merge_configured_header,
-    normalize_cmb_mixed_grid,
 )
 
 
@@ -189,39 +188,47 @@ def _xlsx_application(path):
     return ""
 
 
-def _excel_context(path, rows, sheet, open_password=None):
-    text = "\n".join(_rows_lines(rows))
+def _excel_context(path, rows, sheet, open_password=None, workbook=None, application=None):
+    lines = _rows_lines(rows)
+    text = "\n".join(lines)
     context = {
         "metadata": {"sheet": sheet},
         "styles": [],
-        "lines": _rows_lines(rows),
+        "lines": lines,
         "date_patterns": _date_patterns_from_text(text),
     }
     ext = os.path.splitext(path)[1].lower()
     if ext in (".xlsx", ".xlsm"):
-        _add_xlsx_context(path, context, open_password=open_password)
+        _add_xlsx_context(path, context, open_password=open_password,
+                          workbook=workbook, application=application)
     elif ext == ".xls":
-        _add_xls_context(path, context, open_password=open_password)
+        _add_xls_context(path, context, open_password=open_password, workbook=workbook)
     return context
 
 
-def _add_xlsx_context(path, context, open_password=None):
-    try:
+def _add_xlsx_context(path, context, open_password=None, workbook=None, application=None):
+    if workbook is None:
         import openpyxl
-
-        with _maybe_decrypted_office_file(path, open_password) as source:
-            wb = openpyxl.load_workbook(source, read_only=False, data_only=True)
-    except Exception:
+        try:
+            with _maybe_decrypted_office_file(path, open_password) as source:
+                with_book = openpyxl.load_workbook(source, read_only=False, data_only=True)
+                try:
+                    _add_xlsx_context(source, context, workbook=with_book,
+                                      application=_xlsx_application(source))
+                finally:
+                    with_book.close()
+        except Exception:
+            return
         return
-
+    wb = workbook
     props = wb.properties
     context["metadata"].update({
         "creator": props.creator or "",
         "last_modified_by": props.lastModifiedBy or "",
-        "application": _xlsx_application(path),
+        "application": application if application is not None else _xlsx_application(path),
     })
-    ws = wb[wb.sheetnames[0]]
-    for row in ws.iter_rows(min_row=1, max_row=min(ws.max_row, 60), max_col=min(ws.max_column, 60)):
+    ws = wb[context["metadata"]["sheet"]]
+    for row in ws.iter_rows(min_row=1, max_row=min(ws.max_row or 60, 60), max_col=min(ws.max_column or 60, 60)):
         for cell in row:
             if cell.value in (None, ""):
                 continue
@@ -236,20 +243,25 @@ def _add_xlsx_context(path, context, open_password=None):
             })
 
 
-def _add_xls_context(path, context, open_password=None):
-    try:
+def _add_xls_context(path, context, open_password=None, workbook=None):
+    if workbook is None:
         import xlrd
-
-        with _maybe_decrypted_office_file(path, open_password) as source:
-            book = xlrd.open_workbook(source, formatting_info=True)
-    except Exception:
+        try:
+            with _maybe_decrypted_office_file(path, open_password) as source:
+                book = xlrd.open_workbook(source, formatting_info=True)
+                try:
+                    _add_xls_context(source, context, workbook=book)
+                finally:
+                    book.release_resources()
+        except Exception:
+            return
         return
-
+    book = workbook
     context["metadata"].update({
         "creator": getattr(book, "user_name", "") or "",
         "application": "BIFF/XLS",
     })
-    sheet = book.sheet_by_index(0)
+    sheet = book.sheet_by_name(context["metadata"]["sheet"])
     for r in range(min(sheet.nrows, 60)):
         for c in range(min(sheet.ncols, 60)):
             value = sheet.cell_value(r, c)
@@ -314,7 +326,7 @@ def _maybe_decrypted_office_file(path, open_password=None):
 
 
 def _call_excel_reader(path, open_password=None, all_sheets_same_layout=False,
-                       all_sheets=False, selected_sheet=None):
+                       all_sheets=False, selected_sheet=None, routing_contexts=None):
     reader = _require_reader(_excel_reader, "excel")
     try:
         params = inspect.signature(reader).parameters
@@ -329,6 +341,8 @@ def _call_excel_reader(path, open_password=None, all_sheets_same_layout=False,
         kwargs["all_sheets"] = all_sheets
     if "selected_sheet" in params:
         kwargs["selected_sheet"] = selected_sheet
+    if "routing_contexts" in params:
+        kwargs["routing_contexts"] = routing_contexts
     result = reader(path, **kwargs)
     return [result] if all_sheets and "all_sheets" not in params else result
 
@@ -354,10 +368,14 @@ def read_rows(path, hints=None, route_rules=None):
         rejection_reason = pdf_to_wps_rejection_reason(path)
         if rejection_reason:
             raise _unsupported_error(rejection_reason)
-        sheets = _call_excel_reader(path, open_password=open_password, all_sheets=True)
+        contexts = {}
+        sheets = _call_excel_reader(path, open_password=open_password, all_sheets=True,
+                                   routing_contexts=contexts)
         decisions = []
         for sheet, rows in sheets:
-            context = _excel_context(path, rows, sheet, open_password=open_password)
+            context = contexts.get(sheet)
+            if context is None:
+                context = _excel_context(path, rows, sheet, open_password=open_password)
             route = route_excel(rows, sheet, context=context, rules=route_rules)
             decisions.append((sheet, rows, route))
         candidates = [item for item in decisions if item[2].get("decision") != "unmatched"]
@@ -379,8 +397,6 @@ def read_rows(path, hints=None, route_rules=None):
                 all_sheets_same_layout=True,
                 selected_sheet=sheet,
             )
-        if route_info.get("reader_id") == "openpyxl_cmb_mixed_grid":
-            rows = normalize_cmb_mixed_grid(rows)
         rows, route_info = _finalize_rows(rows, route_info)
         return ReadResult(
             kind="excel",

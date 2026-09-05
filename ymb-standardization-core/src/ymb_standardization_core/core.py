@@ -615,7 +615,7 @@ def infer_transaction_time_precision(data_rows, date_cols, time_cols, route_info
 
 # ---- 原始文件读取（统一成 list[list]） ----------------------------------------
 def read_rows_excel(path, open_password=None, all_sheets_same_layout=False,
-                    all_sheets=False, selected_sheet=None):
+                    all_sheets=False, selected_sheet=None, routing_contexts=None):
     """返回 (sheet名, rows:list[list])；按路由配置可合并同表头的多个 sheet。"""
     from ymb_standardization_core.readers.input_router import _maybe_decrypted_office_file
 
@@ -625,6 +625,7 @@ def read_rows_excel(path, open_password=None, all_sheets_same_layout=False,
                 source,
                 all_sheets_same_layout=all_sheets_same_layout,
                 all_sheets=all_sheets, selected_sheet=selected_sheet,
+                routing_contexts=routing_contexts,
             )
         except ValueError as exc:
             repaired = _repair_xlsx_invalid_numeric_literals(source, exc)
@@ -635,6 +636,7 @@ def read_rows_excel(path, open_password=None, all_sheets_same_layout=False,
                     repaired,
                     all_sheets_same_layout=all_sheets_same_layout,
                     all_sheets=all_sheets, selected_sheet=selected_sheet,
+                    routing_contexts=routing_contexts,
                 )
             finally:
                 try:
@@ -644,9 +646,13 @@ def read_rows_excel(path, open_password=None, all_sheets_same_layout=False,
 
 
 def _read_rows_excel_source(source, all_sheets_same_layout=False,
-                            all_sheets=False, selected_sheet=None):
+                            all_sheets=False, selected_sheet=None, routing_contexts=None):
     """读取网格；可返回全部工作表供 Router 裁决，或合并已选模板的同构表。"""
-    with pd.ExcelFile(source) as xl:
+    from ymb_standardization_core.readers.input_router import _excel_context, _xlsx_application
+
+    engine_kwargs = {"formatting_info": True} if str(source).lower().endswith(".xls") and routing_contexts is not None else {}
+    with pd.ExcelFile(source, engine_kwargs=engine_kwargs) as xl:
+        application = _xlsx_application(source) if routing_contexts is not None and xl.engine == "openpyxl" else None
         populated = []
         for sheet in xl.sheet_names:
             df = xl.parse(sheet, header=None, dtype=str)
@@ -654,6 +660,10 @@ def _read_rows_excel_source(source, all_sheets_same_layout=False,
                 rows = df.where(pd.notnull(df), None).values.tolist()
                 rows = _sanitize_nan_strings(rows)
                 populated.append((sheet, rows))
+                if routing_contexts is not None:
+                    routing_contexts[sheet] = _excel_context(
+                        source, rows, sheet, workbook=xl.book, application=application,
+                    )
         if populated:
             if all_sheets:
                 return populated

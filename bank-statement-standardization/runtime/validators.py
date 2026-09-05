@@ -69,12 +69,25 @@ def _transaction_times(df, path):
         )
 
 
-def validate_standardized_file(path):
+def _file_version(path):
+    stat = os.stat(path)
+    return (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+
+
+def validate_standardized_file(path, *, cache=None):
+    # 仅由本轮 Runner 传入内存缓存；独立 Validator 始终完整读取。
+    key = os.path.abspath(path)
+    signature = _file_version(key) if cache is not None else None
+    if cache is not None and key in cache and cache[key][0] == signature:
+        return dict(cache[key][1])
     df = _load_csv(path)
     _require_columns(df, STD_REQUIRED, path)
     _traceability(df, path)
     _transaction_times(df, path)
-    return {"standardized_rows": len(df), "standardized_csv": path}
+    result = {"standardized_rows": len(df), "standardized_csv": path}
+    if cache is not None and signature == _file_version(key):
+        cache[key] = (signature, dict(result))
+    return result
 
 
 def validate_standardize(
@@ -82,6 +95,7 @@ def validate_standardize(
     file_routes=None,
     stage_1_results=None,
     run_dir=None,
+    validation_cache=None,
 ):
     if stage_1_results is not None:
         files = stage_1_results.get("files") if isinstance(stage_1_results, dict) else None
@@ -132,7 +146,7 @@ def validate_standardize(
         raise ValidationError("阶段一未生成标准化 CSV")
     rows = 0
     for path in csvs:
-        rows += validate_standardized_file(path)["standardized_rows"]
+        rows += validate_standardized_file(path, cache=validation_cache)["standardized_rows"]
     # mapping 已降级为可选单文件审计报告；阶段间路由事实由 pipeline_result.json 承载。
     for path in reports:
         _load_json(path)

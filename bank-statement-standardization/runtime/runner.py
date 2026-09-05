@@ -41,6 +41,7 @@ from runtime.input_snapshot import (
 )
 from runtime.input_hints import consume_file_password_hints
 from runtime.models import IntegrationContext, PipelineExecutionResult, StageResult
+from runtime.models.execution_options import PipelineOptions
 from runtime.models import skill_result as R
 
 
@@ -336,11 +337,12 @@ def load_parent_run_context(run_root, parent_run_id):
 
 
 class PipelineRunner:
-    def __init__(self, args):
+    def __init__(self, args, *, prepared_input=False):
+        args = PipelineOptions.from_legacy(args)
         self.args = args
         self.skill_dir = SKILL_DIR
         self.pipeline_result_template_path = pipeline_result_template_path(self.skill_dir)
-        planned_run_id = str(getattr(args, "run_id", "") or "")
+        planned_run_id = args.run_id
         if planned_run_id and not RUN_ID_PATTERN.fullmatch(planned_run_id):
             raise ValueError("预分配 run_id 无效")
         self.run_id = planned_run_id or new_run_id()
@@ -364,6 +366,7 @@ class PipelineRunner:
         self.stage_validation_results = {}
         # Stage 1 把 DataFrame 所有权直接转交 Stage 2；CSV 只作为旁路产物。
         self.standardized_frames = {}
+        self.standardized_validation_cache = {}
         # Stage 2～4 的业务主链使用同一批内存对象；落盘只保留 Stage 1 CSV 和最终 Excel。
         self.integrated_transactions = None
         self.integration_report = {}
@@ -376,7 +379,7 @@ class PipelineRunner:
         # 最终交付验收在 stage_4_package 内完成，execute 复用结果，避免重复打开 XLSX。
         self.final_validation_result = None
         self.original_input_folder = os.path.abspath(args.folder)
-        self.file_passwords = dict(getattr(args, "file_passwords", {}) or {})
+        self.file_passwords = dict(args.file_passwords or {})
         args.file_passwords = {}
         parent_context = load_parent_run_context(root, args.parent_run_id) if args.parent_run_id else None
         self.parent_context = parent_context
@@ -387,10 +390,14 @@ class PipelineRunner:
                     f"父运行客户名称不一致：父运行={parent_client}，本次显式参数={args.client}"
                 )
             args.client = parent_client
-        self.input_dir, _ = prepare_input_snapshot(
-            self.original_input_folder,
-            self.run_dir,
-        )
+        if prepared_input:
+            # Service 转交自有临时目录；移动后 Run 独占输入，不再复制整批文件。
+            self.input_dir = os.path.join(self.run_dir, "input")
+            if os.path.exists(self.input_dir):
+                raise FileExistsError(f"Run 输入目录已存在：{self.input_dir}")
+            shutil.move(self.original_input_folder, self.input_dir)
+        else:
+            self.input_dir, _ = prepare_input_snapshot(self.original_input_folder, self.run_dir)
         compatibility_passwords = consume_file_password_hints(self.input_dir)
         # 显式 SDK/专家参数是正式契约，优先于历史 YAML 兼容输入。
         self.file_passwords = {
@@ -407,13 +414,13 @@ class PipelineRunner:
         self.pipeline_state["attempts"] = {
             "password": int(
                 (parent_context or {}).get("password_attempt") or 0
-            ) + int(getattr(args, "password_attempt_increment", 0) or 0),
+            ) + args.password_attempt_increment,
             "ai_repair": int(
                 (parent_context or {}).get("ai_repair_attempt") or 0
-            ) + int(getattr(args, "ai_repair_attempt_increment", 0) or 0),
+            ) + args.ai_repair_attempt_increment,
         }
         self.repair_outputs = {}
-        snapshot_source = str(getattr(args, "repair_result_snapshot", "") or "").strip()
+        snapshot_source = args.repair_result_snapshot.strip()
         if snapshot_source:
             if not parent_context:
                 raise RuntimeError("Run 内 Repair snapshot 只允许用于显式 Child Run")
@@ -421,7 +428,7 @@ class PipelineRunner:
             parent_root = os.path.realpath(parent_context["parent_run_dir"])
             if os.path.commonpath([parent_root, source_path]) != parent_root:
                 raise RuntimeError("Repair snapshot 必须位于直接父 Run 内")
-            expected_sha256 = str(getattr(args, "repair_result_sha256", "") or "")
+            expected_sha256 = args.repair_result_sha256
             if not expected_sha256 or sha256(source_path) != expected_sha256:
                 raise RuntimeError("Repair snapshot checksum 无效")
             skill_result = read_json_if_exists(source_path, {})
@@ -466,7 +473,7 @@ class PipelineRunner:
                 "sha256": expected_sha256,
                 "scope": "run_only",
             }
-        self.routing_rules_snapshot = getattr(args, "routing_rules_snapshot", None)
+        self.routing_rules_snapshot = args.routing_rules_snapshot
         self.pipeline_state["rules_version"] = (
             self.routing_rules_snapshot.version
             if self.routing_rules_snapshot is not None
@@ -1015,7 +1022,7 @@ class PipelineRunner:
             try:
                 target_csv = os.path.join(work, os.path.basename(source_path))
                 shutil.copy2(source_path, target_csv)
-                row_count = V.validate_standardized_file(target_csv)["standardized_rows"]
+                row_count = V.validate_standardized_file(target_csv, cache=self.standardized_validation_cache)["standardized_rows"]
                 route_key = os.path.basename(target_csv)
                 route = upstream_routes.get(route_key) or upstream_routes.get(str(relpath)) or {}
                 route_summary = {
@@ -1087,7 +1094,41 @@ class PipelineRunner:
             ),
         })
 
+    def _register_standardized_file(
+        self, stage_results, processed, *, file_id, path, csv_path,
+        row_count, route, recognized, frame=None, repair_artifact=None,
+        processed_flags=None,
+    ):
+        """统一后置 QC、文件结果与内存数据登记；产物取得和内容校验由调用路径负责。"""
+        record = {
+            "name": os.path.basename(path),
+            "relative_path": self.input_relative_path(path),
+        }
+        if self.run_file_qc(
+            file_id, Q.AFTER_STAGE_1,
+            {"path": path, "output": csv_path, "source_format_error": ""},
+        ):
+            record.update(
+                status=BLOCKED, message=self.file_qc_failure_message(file_id),
+                reason_code=R.ReasonCode.QC_HARD_FAILURE,
+            )
+        else:
+            record.update(
+                status=DONE,
+                output=normalize_relpath(os.path.relpath(csv_path, self.run_dir)),
+                route=dict(route), recognized_type=recognized, record_count=row_count,
+            )
+            if repair_artifact is not None:
+                record.update(standardization_source="ai_repair", repair_artifact=dict(repair_artifact))
+        stage_results["files"][file_id] = record
+        if record["status"] == DONE:
+            self.remember_standardized_frame(file_id, csv_path, frame)
+            processed.append({"input": path, "csv": csv_path, "rows": row_count,
+                              **(processed_flags or {})})
+        return record["status"]
+
     def stage_1_standardize(self):
+        self.standardized_validation_cache = {}
         work = self.work_dir()
         if os.path.isdir(work):
             shutil.rmtree(work)
@@ -1187,14 +1228,9 @@ class PipelineRunner:
                 target_csv = os.path.join(work, target_name)
                 try:
                     shutil.copy2(repair_record["path"], target_csv)
-                    row_count = V.validate_standardized_file(target_csv)["standardized_rows"]
+                    row_count = V.validate_standardized_file(target_csv, cache=self.standardized_validation_cache)["standardized_rows"]
                     if row_count != int(repair_record.get("row_count") or 0):
                         raise V.ValidationError(f"Repair CSV row_count 与提交不一致：{name}")
-                    post_blocked = self.run_file_qc(
-                        file_id,
-                        Q.AFTER_STAGE_1,
-                        {"path": path, "output": target_csv, "source_format_error": ""},
-                    )
                     route_source = parent_record.get("route") if isinstance(parent_record, dict) else {}
                     route = {
                         "fingerprint_id": str((route_source or {}).get("fingerprint_id") or ""),
@@ -1204,39 +1240,16 @@ class PipelineRunner:
                         "account_type": str((route_source or {}).get("account_type") or "未知"),
                         "yaml_match_status": str((route_source or {}).get("yaml_match_status") or "unmatched"),
                     }
+                    result_status = self._register_standardized_file(
+                        stage_results, processed, file_id=file_id, path=path,
+                        csv_path=target_csv, row_count=row_count, route=route,
+                        recognized=route["router_bank"], processed_flags={"repaired": True},
+                        repair_artifact={
+                            "source_md5": str(repair_record.get("source_md5") or ""),
+                            "sha256": str(repair_record.get("sha256") or ""),
+                        },
+                    )
                     repaired.append(file_id)
-                    if post_blocked:
-                        stage_results["files"][file_id] = {
-                            "name": name,
-                            "relative_path": self.input_relative_path(path),
-                            "status": BLOCKED,
-                            "message": self.file_qc_failure_message(file_id),
-                            "reason_code": R.ReasonCode.QC_HARD_FAILURE,
-                        }
-                        result_status = BLOCKED
-                    else:
-                        stage_results["files"][file_id] = {
-                            "name": name,
-                            "relative_path": self.input_relative_path(path),
-                            "status": DONE,
-                            "output": normalize_relpath(os.path.relpath(target_csv, self.run_dir)),
-                            "route": route,
-                            "recognized_type": route["router_bank"],
-                            "record_count": row_count,
-                            "standardization_source": "ai_repair",
-                            "repair_artifact": {
-                                "source_md5": str(repair_record.get("source_md5") or ""),
-                                "sha256": str(repair_record.get("sha256") or ""),
-                            },
-                        }
-                        self.remember_standardized_frame(file_id, target_csv)
-                        processed.append({
-                            "input": path,
-                            "csv": target_csv,
-                            "rows": row_count,
-                            "repaired": True,
-                        })
-                        result_status = DONE
                 except Exception as exc:
                     stage_results["files"][file_id] = {
                         "name": name,
@@ -1292,43 +1305,18 @@ class PipelineRunner:
                         os.link(parent_output, target_csv)
                     except OSError:
                         shutil.copy2(parent_output, target_csv)
-                    row_count = V.validate_standardized_file(target_csv)["standardized_rows"]
-                    post_blocked = self.run_file_qc(
-                        file_id,
-                        Q.AFTER_STAGE_1,
-                        {"path": path, "output": target_csv, "source_format_error": ""},
+                    row_count = V.validate_standardized_file(target_csv, cache=self.standardized_validation_cache)["standardized_rows"]
+                    result_status = self._register_standardized_file(
+                        stage_results, processed, file_id=file_id, path=path,
+                        csv_path=target_csv, row_count=row_count,
+                        route=parent_record.get("route") or {},
+                        recognized=str(parent_record.get("recognized_type")
+                                       or (parent_record.get("route") or {}).get("router_bank") or "未识别"),
+                        repair_artifact=(parent_record.get("repair_artifact") or {})
+                        if parent_record.get("standardization_source") == "ai_repair" else None,
+                        processed_flags={"reused": True},
                     )
                     reused.append(file_id)
-                    if post_blocked:
-                        stage_results["files"][file_id] = {
-                            "name": name,
-                            "relative_path": self.input_relative_path(path),
-                            "status": BLOCKED,
-                            "message": self.file_qc_failure_message(file_id),
-                            "reason_code": R.ReasonCode.QC_HARD_FAILURE,
-                        }
-                        result_status = BLOCKED
-                    else:
-                        done_record = {
-                            "name": name,
-                            "relative_path": self.input_relative_path(path),
-                            "status": DONE,
-                            "output": normalize_relpath(os.path.relpath(target_csv, self.run_dir)),
-                            "route": dict(parent_record.get("route") or {}),
-                            "recognized_type": str(
-                                parent_record.get("recognized_type")
-                                or (parent_record.get("route") or {}).get("router_bank")
-                                or "未识别"
-                            ),
-                            "record_count": row_count,
-                        }
-                        if parent_record.get("standardization_source") == "ai_repair":
-                            done_record["standardization_source"] = "ai_repair"
-                            done_record["repair_artifact"] = dict(parent_record.get("repair_artifact") or {})
-                        stage_results["files"][file_id] = done_record
-                        self.remember_standardized_frame(file_id, target_csv)
-                        processed.append({"input": path, "csv": target_csv, "rows": row_count, "reused": True})
-                        result_status = DONE
                     reuse_succeeded = True
                 except Exception as exc:
                     decision = "RERUN"
@@ -1363,38 +1351,15 @@ class PipelineRunner:
                 csv_path, _json_path, report = standardization[:3]
                 standardized = standardization[3] if len(standardization) == 4 else None
                 row_count = int(report["标准化统计"]["交易笔数"])
-                V.validate_standardized_file(csv_path)
+                V.validate_standardized_file(csv_path, cache=self.standardized_validation_cache)
                 route_summary = yaml_route_summary(report)
                 if not valid_yaml_route(route_summary):
                     raise V.ValidationError(f"阶段一文件路由字段不合法：{name}")
-                post_blocked = self.run_file_qc(
-                    file_id,
-                    Q.AFTER_STAGE_1,
-                    {"path": path, "output": csv_path, "source_format_error": ""},
+                self._register_standardized_file(
+                    stage_results, processed, file_id=file_id, path=path,
+                    csv_path=csv_path, row_count=row_count, route=route_summary,
+                    recognized=recognized_type(report), frame=standardized,
                 )
-                if post_blocked:
-                    stage_results["files"][file_id] = {
-                        "name": name,
-                        "relative_path": self.input_relative_path(path),
-                        "status": BLOCKED,
-                        "message": self.file_qc_failure_message(file_id),
-                        "reason_code": R.ReasonCode.QC_HARD_FAILURE,
-                    }
-                else:
-                    stage_results["files"][file_id] = {
-                        "name": name,
-                        "status": DONE,
-                        "output": normalize_relpath(os.path.relpath(csv_path, self.run_dir)),
-                        "route": route_summary,
-                        "recognized_type": recognized_type(report),
-                        "record_count": row_count,
-                    }
-                    self.remember_standardized_frame(file_id, csv_path, standardized)
-                    processed.append({
-                        "input": path,
-                        "csv": csv_path,
-                        "rows": row_count,
-                    })
             except S.YamlRouteRequiredError as exc:
                 route = failure_route_summary(getattr(exc, "route_info", {}))
                 reason_code = (
@@ -1674,6 +1639,7 @@ class PipelineRunner:
                 file_routes=self.load_stage_1_routes(),
                 stage_1_results=self.load_stage_1_results(),
                 run_dir=self.run_dir,
+                validation_cache=self.standardized_validation_cache,
             )
         raise RuntimeError(f"未知阶段验证器：{stage_id}")
 

@@ -2,6 +2,7 @@ import csv
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 import pandas as pd
@@ -15,6 +16,28 @@ from runtime import validators as validate_stage
 
 
 class ValidateStageTests(unittest.TestCase):
+    def test_validation_cache_reuses_only_unchanged_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "a__standardized.csv"
+            row = {column: "1" for column in validate_stage.STD_REQUIRED}
+            row["交易时间"] = "2026-01-01"
+            pd.DataFrame([row]).to_csv(path, index=False)
+            cache = {}
+            with mock.patch.object(validate_stage, "_load_csv", wraps=validate_stage._load_csv) as read:
+                validate_stage.validate_standardized_file(path, cache=cache)
+                validate_stage.validate_standardize(tmp, validation_cache=cache)
+                self.assertEqual(read.call_count, 1)
+                row["交易时间"] = "Date"
+                pd.DataFrame([row]).to_csv(path, index=False)
+                with self.assertRaises(validate_stage.ValidationError):
+                    validate_stage.validate_standardized_file(path, cache=cache)
+                self.assertEqual(read.call_count, 2)
+                row["交易时间"] = "2026-01-01"
+                pd.DataFrame([row]).to_csv(path, index=False)
+                validate_stage.validate_standardized_file(path)
+                validate_stage.validate_standardized_file(path)
+                self.assertEqual(read.call_count, 4)
+
     def test_stage_1_reports_non_statement_inputs_as_skipped(self):
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)

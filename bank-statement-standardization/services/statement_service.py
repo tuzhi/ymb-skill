@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any, Iterable, Mapping
 import hashlib
 import os
@@ -14,9 +13,10 @@ from dataclasses import dataclass
 
 from runtime.failure_policy import DEFAULT_RETRY_POLICY
 from runtime.input_hints import consume_file_password_hints
-from runtime.input_snapshot import collect_input_files, prepare_input_snapshot
+from runtime.input_snapshot import collect_input_files, prepare_input_snapshot, is_token_vault_secret_artifact
 from runtime import result_store as RS
 from runtime.models import PipelineExecutionResult
+from runtime.models.execution_options import PipelineOptions
 from runtime.models import skill_result as R
 from runtime.runner import PipelineRunner, load_parent_run_context, public_result
 from runtime.result_store import atomic_write_json
@@ -93,6 +93,7 @@ class StatementService:
         repair_result_snapshot: str | os.PathLike[str] | None = None,
         repair_result_sha256: str | None = None,
         execution_options: ServiceExecutionOptions | None = None,
+        prepared_input: Path | None = None,
     ) -> PipelineRunner:
         """把公开请求转换为一次确定性 Pipeline；密码只保留在内存中。"""
         if not isinstance(request, StandardizationRequest):
@@ -121,7 +122,9 @@ class StatementService:
         if repair_result_snapshot and not parent_run_id:
             raise ValueError("Repair snapshot 只能用于显式 Child Run")
 
-        staging = Path(tempfile.mkdtemp(prefix="statement-input-"))
+        if prepared_input is not None and parent_run_id:
+            raise ValueError("已准备目录只用于首次运行")
+        staging = prepared_input or Path(tempfile.mkdtemp(prefix="statement-input-", dir=self.run_root))
         try:
             if parent_run_id:
                 parent = load_parent_run_context(str(self.run_root), parent_run_id)
@@ -140,13 +143,13 @@ class StatementService:
                 shutil.copytree(parent_input, staging, dirs_exist_ok=True)
                 self._remove_files(staging, removed)
 
-            changed = self._copy_uploads(staging, uploads)
+            changed = self._copy_uploads(staging, [] if prepared_input is not None else uploads)
             file_passwords = self._file_passwords_from_inputs(staging, uploads)
             password_retry = bool(file_passwords)
             if not any(path.is_file() for path in staging.rglob("*")):
                 raise ValueError("当前有效文件集合不能为空")
 
-            args = SimpleNamespace(
+            args = PipelineOptions(
                 run_root=str(self.run_root),
                 folder=str(staging),
                 client=str(request.client_name or ""),
@@ -171,7 +174,7 @@ class StatementService:
                 file_passwords=file_passwords,
                 run_id=options.run_id,
             )
-            return PipelineRunner(args)
+            return PipelineRunner(args, prepared_input=True)
         finally:
             shutil.rmtree(staging, ignore_errors=True)
 
@@ -211,6 +214,10 @@ class StatementService:
             repair_result_snapshot=repair_result_snapshot,
             repair_result_sha256=repair_result_sha256,
         )
+        return self._execute_pipeline(pipeline, rules)
+
+    @staticmethod
+    def _execute_pipeline(pipeline, rules):
         execution = pipeline.execute()
         if not isinstance(execution, PipelineExecutionResult):
             raise TypeError("PipelineRunner 必须返回 PipelineExecutionResult")
@@ -242,15 +249,19 @@ class StatementService:
                 ))
             if not files and not parent_run_id:
                 raise NoProcessableInputError("无可处理的银行流水文件")
-            return self.execute_standardization(
-                StandardizationRequest(
+            if not isinstance(rules, RoutingRulesSnapshot):
+                raise TypeError("rules 必须是 RoutingRulesSnapshot")
+            request = StandardizationRequest(
                     client_name=client_name,
                     files=tuple(files),
                     parent_run_id=parent_run_id,
-                ),
-                rules,
-                execution_options=execution_options,
             )
+            if parent_run_id:
+                return self.execute_standardization(request, rules, execution_options=execution_options)
+            pipeline = self._create_pipeline(
+                request, rules, execution_options=execution_options, prepared_input=root,
+            )
+            return self._execute_pipeline(pipeline, rules)
         finally:
             shutil.rmtree(temporary, ignore_errors=True)
 
@@ -372,6 +383,9 @@ class StatementService:
             if not isinstance(upload, InputFile):
                 raise TypeError("files 必须包含 InputFile")
             filename = StatementService._relative_upload_name(upload.file_name)
+            # 输入准备不再依赖 Runner 二次快照，保留原快照的敏感文件过滤。
+            if is_token_vault_secret_artifact(filename) or {".git", "__pycache__"}.intersection(Path(filename).parts[:-1]):
+                continue
             source = Path(upload.file_path).resolve()
             if not filename or not source.is_file():
                 raise ValueError("InputFile 必须包含有效的 file_name 和 file_path")

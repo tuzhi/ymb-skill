@@ -1,6 +1,7 @@
 import io
 import hashlib
 import json
+import shutil
 import sys
 import tempfile
 import unittest
@@ -42,10 +43,33 @@ from services.statement_service import (  # noqa: E402
     ServiceExecutionOptions,
 )
 from runtime.models import PipelineExecutionResult  # noqa: E402
+from ymb_standardization_core.readers.routing.rule_loader import RoutingRulesSnapshot
 from scripts import orchestrator as orchestrator_cli  # noqa: E402
 
 
 class StatementServiceTests(unittest.TestCase):
+    def test_sdk_input_is_copied_once_and_remains_independent(self):
+        from runtime.models.execution_options import PipelineOptions
+        with tempfile.TemporaryDirectory() as tmp:
+            service = StatementService(Path(tmp) / "workspace")
+            source = service.input_root / "流水.pdf"
+            source.write_bytes(b"original")
+            secret = service.input_root / "token_vault_manifest.json"
+            secret.write_text("{}")
+            request = StandardizationRequest(
+                client_name="客户甲", files=(InputFile(source.name, str(source)), InputFile(secret.name, str(secret))),
+            )
+            with mock.patch.object(shutil, "copy2", wraps=shutil.copy2) as copy:
+                pipeline = service._create_pipeline(request)
+            self.assertEqual(copy.call_count, 1)
+            self.assertIsInstance(pipeline.args, PipelineOptions)
+            target = Path(pipeline.input_dir) / source.name
+            self.assertFalse((Path(pipeline.input_dir) / secret.name).exists())
+            self.assertEqual(target.read_bytes(), b"original")
+            target.write_bytes(b"changed")
+            self.assertEqual(source.read_bytes(), b"original")
+            self.assertFalse(list(service.run_root.glob("statement-input-*")))
+
     def test_workspace_initialization_creates_fixed_directories(self):
         with tempfile.TemporaryDirectory() as tmp:
             workspace = Path(tmp) / "task-1"
@@ -56,6 +80,22 @@ class StatementServiceTests(unittest.TestCase):
             self.assertEqual(service.run_root, workspace.resolve() / "runs")
             for name in ("input", "runs", "bi_output"):
                 self.assertTrue((workspace / name).is_dir())
+
+    def test_folder_transfers_prepared_snapshot_without_recopies(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "customer"
+            source.mkdir()
+            (source / "流水.pdf").write_bytes(b"original")
+            service = StatementService(root / "workspace")
+            with mock.patch.object(shutil, "copy2", wraps=shutil.copy2) as copy, mock.patch.object(
+                service, "_execute_pipeline", side_effect=lambda pipeline, rules: pipeline,
+            ):
+                pipeline = service.execute_folder(source, "客户甲", mock.Mock(spec=RoutingRulesSnapshot, version="test"))
+            self.assertEqual(copy.call_count, 1)
+            self.assertEqual((Path(pipeline.input_dir) / "流水.pdf").read_bytes(), b"original")
+            self.assertTrue((source / "流水.pdf").is_file())
+            self.assertFalse(list(service.input_root.glob(".folder-*")))
 
     def test_workspace_path_must_be_absolute(self):
         with self.assertRaisesRegex(ValueError, "绝对路径"):
@@ -150,7 +190,7 @@ class StatementServiceTests(unittest.TestCase):
             service = StatementService(root / "workspace")
             sentinel = object()
 
-            def execute(request, rules, *, execution_options=None):
+            def execute(request, rules, *, execution_options=None, prepared_input=None):
                 self.assertEqual(request.files[0].file_name, "nested/流水.pdf")
                 self.assertEqual(request.files[0].open_password, "secret")
                 self.assertTrue(Path(request.files[0].file_path).is_file())
@@ -158,10 +198,10 @@ class StatementServiceTests(unittest.TestCase):
 
             with mock.patch.object(
                 service,
-                "execute_standardization",
+                "_create_pipeline",
                 side_effect=execute,
-            ):
-                result = service.execute_folder(source, "客户甲", object())
+            ), mock.patch.object(service, "_execute_pipeline", return_value=sentinel):
+                result = service.execute_folder(source, "客户甲", mock.Mock(spec=RoutingRulesSnapshot))
 
             self.assertIs(result, sentinel)
             self.assertTrue(hints.is_file())

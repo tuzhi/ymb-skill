@@ -36,6 +36,25 @@ FINGERPRINT_ID = "md5:84a8614651d8e779b66865cb175843ff"
 
 
 class JiujiangCorporateNewExcelRouteTests(unittest.TestCase):
+    def test_encrypted_workbook_reuses_decrypted_source_for_metadata(self):
+        if not SAMPLE.exists():
+            self.skipTest("本地未提供九江银行对公新格式 Excel 样本")
+        from msoffcrypto.format.ooxml import OOXMLFile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            encrypted = Path(tmp) / "encrypted.xlsx"
+            with SAMPLE.open("rb") as src, encrypted.open("wb") as dst:
+                OOXMLFile(src).encrypt("test-password", dst)
+            with mock.patch.object(
+                input_router, "_maybe_decrypted_office_file",
+                wraps=input_router._maybe_decrypted_office_file,
+            ) as decrypt:
+                _, _, _, route = standardize.read_rows(str(encrypted), open_password="test-password")
+            self.assertEqual(decrypt.call_count, 1)
+            self.assertEqual(route["decision"], "matched")
+            self.assertEqual(route["fingerprint_id"], FINGERPRINT_ID)
+            self.assertEqual(route["metadata_evidence"]["application"], "Apache POI")
+
     def test_multiple_matching_sheets_require_explicit_merge_rule(self):
         sheets = [("明细1", [["交易时间"], ["2026-01-01"]]),
                   ("明细2", [["交易时间"], ["2026-01-02"]])]
@@ -57,7 +76,13 @@ class JiujiangCorporateNewExcelRouteTests(unittest.TestCase):
         if not SAMPLE.exists():
             self.skipTest("本地未提供九江银行对公新格式 Excel 样本")
 
-        _kind, _preamble, _rows, route = standardize.read_rows(str(SAMPLE))
+        import openpyxl
+        with mock.patch.object(openpyxl, "load_workbook", wraps=openpyxl.load_workbook) as load:
+            _kind, _preamble, _rows, route = standardize.read_rows(str(SAMPLE))
+        self.assertEqual(load.call_count, 1)
+        styles = route["routing_evidence"]["style_candidates"]
+        self.assertTrue(any(item["text"] == "交易时间" and item["row"] == 1 for item in styles))
+        self.assertFalse(any(item["text"] == "查询账号" for item in styles))
 
         self.assertEqual(route["decision"], "matched")
         self.assertEqual(route["fingerprint_id"], FINGERPRINT_ID)

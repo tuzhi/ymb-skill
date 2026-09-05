@@ -32,6 +32,38 @@ def runner_args(run_root, folder, *, client="测试客户", parent_run_id=""):
 
 
 class StageOneResultsAndQCTest(unittest.TestCase):
+    def test_registration_keeps_traceability_and_only_caches_passed_files(self):
+        runner = runner_runtime.PipelineRunner.__new__(runner_runtime.PipelineRunner)
+        runner.run_dir = "/tmp/run"
+        for blocked in (False, True):
+            with (
+                self.subTest(blocked=blocked),
+                patch.object(runner, "input_relative_path", return_value="子目录/流水.pdf"),
+                patch.object(runner, "run_file_qc", return_value=blocked),
+                patch.object(runner, "file_qc_failure_message", return_value="QC失败"),
+                patch.object(runner, "remember_standardized_frame") as remember,
+            ):
+                results, processed, frame = {"files": {}}, [], object()
+                status = runner._register_standardized_file(
+                    results, processed, file_id="md5:test", path="/tmp/run/input/子目录/流水.pdf",
+                    csv_path="/tmp/run/work/result.csv", row_count=1,
+                    route={"router_bank": "测试银行"}, recognized="测试银行",
+                    frame=frame, repair_artifact={"sha256": "checksum"},
+                    processed_flags={"repaired": True},
+                )
+                record = results["files"]["md5:test"]
+                self.assertEqual(record["relative_path"], "子目录/流水.pdf")
+                self.assertEqual(status, "BLOCKED" if blocked else "DONE")
+                if blocked:
+                    remember.assert_not_called()
+                    self.assertEqual(processed, [])
+                    self.assertNotIn("output", record)
+                else:
+                    remember.assert_called_once_with("md5:test", "/tmp/run/work/result.csv", frame)
+                    self.assertEqual(record["standardization_source"], "ai_repair")
+                    self.assertEqual(record["repair_artifact"], {"sha256": "checksum"})
+                    self.assertTrue(processed[0]["repaired"])
+
     def write_standardized(self, path, source_name, transaction_time="2026-01-01"):
         columns = sorted(runner_runtime.V.STD_REQUIRED)
         row = {column: "1" for column in columns}
