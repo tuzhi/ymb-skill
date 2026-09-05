@@ -174,7 +174,7 @@ class StatementService:
                 file_passwords=file_passwords,
                 run_id=options.run_id,
             )
-            return PipelineRunner(args, prepared_input=True)
+            return PipelineRunner(args)
         finally:
             shutil.rmtree(staging, ignore_errors=True)
 

@@ -32,9 +32,12 @@ def stored_run_result(runner):
 
 
 def runner_args(run_root, folder, *, client, client_arg_provided=False, parent_run_id=""):
-    return SimpleNamespace(
+    from runtime.models.execution_options import PipelineOptions
+    from runtime.input_snapshot import prepare_input_snapshot
+    snapshot, _ = prepare_input_snapshot(str(folder), tempfile.mkdtemp(dir=Path(folder).parent))
+    return PipelineOptions(
         run_root=str(run_root),
-        folder=str(folder),
+        folder=snapshot,
         client=client,
         client_arg_provided=client_arg_provided,
         error_bundle_mode="full",
@@ -119,7 +122,7 @@ class PipelineResultAndOrchestratorTest(unittest.TestCase):
             source.mkdir()
             (source / "流水.csv").write_text("raw", encoding="utf-8")
 
-            runner = runner_runtime.Runner(runner_args(root / "runs", source, client="斑马商业"))
+            runner = runner_runtime.PipelineRunner(runner_args(root / "runs", source, client="斑马商业"))
 
             pipeline_result = stored_pipeline(runner)
             self.assertEqual(pipeline_result["client_name"], "斑马商业")
@@ -208,7 +211,7 @@ class PipelineResultAndOrchestratorTest(unittest.TestCase):
             source.mkdir()
             (source / "流水.csv").write_text("raw", encoding="utf-8")
 
-            runner = runner_runtime.Runner(
+            runner = runner_runtime.PipelineRunner(
                 runner_args(run_root, source, client="错误包重跑目录", parent_run_id="parent-run")
             )
 
@@ -237,7 +240,7 @@ class PipelineResultAndOrchestratorTest(unittest.TestCase):
             source.mkdir()
 
             with self.assertRaisesRegex(RuntimeError, "父运行客户名称不一致"):
-                runner_runtime.Runner(
+                runner_runtime.PipelineRunner(
                     runner_args(
                         run_root,
                         source,
@@ -253,7 +256,7 @@ class PipelineResultAndOrchestratorTest(unittest.TestCase):
             source = root / "input"
             source.mkdir()
             (source / "流水.csv").write_text("raw", encoding="utf-8")
-            runner = runner_runtime.Runner(
+            runner = runner_runtime.PipelineRunner(
                 runner_args(root / "runs-stage-1-summary", source, client="斑马商业")
             )
             stage_id = "stage_1_standardize"
@@ -332,7 +335,7 @@ class PipelineResultAndOrchestratorTest(unittest.TestCase):
             source = root / "input"
             source.mkdir()
             (source / "加密流水.pdf").write_bytes(b"%PDF-1.4\n")
-            runner = runner_runtime.Runner(
+            runner = runner_runtime.PipelineRunner(
                 runner_args(root / "runs", source, client="斑马商业")
             )
 
@@ -406,7 +409,7 @@ class PipelineResultAndOrchestratorTest(unittest.TestCase):
             source.mkdir()
             raw = source / "流水.pdf"
             raw.write_bytes(b"%PDF-1.4\n")
-            runner = runner_runtime.Runner(
+            runner = runner_runtime.PipelineRunner(
                 runner_args(root / "runs", source, client="斑马商业")
             )
             snapshot = Path(runner.input_dir) / raw.name
@@ -446,7 +449,7 @@ class PipelineResultAndOrchestratorTest(unittest.TestCase):
                 "stage_3_tag",
                 "stage_4_package",
             ):
-                runner = runner_runtime.Runner(
+                runner = runner_runtime.PipelineRunner(
                     runner_args(root / f"runs-{stage_id}", source, client="斑马商业")
                 )
                 runner.args.verbose = True
@@ -479,7 +482,7 @@ class PipelineResultAndOrchestratorTest(unittest.TestCase):
             source.mkdir()
             (source / "流水.csv").write_text("raw", encoding="utf-8")
 
-            parent = runner_runtime.Runner(runner_args(run_root, source, client="斑马商业"))
+            parent = runner_runtime.PipelineRunner(runner_args(run_root, source, client="斑马商业"))
             parent.handle_stage_failure(
                 "stage_1_standardize",
                 parent.stages["stage_1_standardize"],
@@ -488,7 +491,7 @@ class PipelineResultAndOrchestratorTest(unittest.TestCase):
             parent_context = runner_runtime.load_parent_run_context(str(run_root), parent.run_id)
             self.assertEqual(parent_context["parent_run_id"], parent.run_id)
 
-            child = runner_runtime.Runner(
+            child = runner_runtime.PipelineRunner(
                 runner_args(run_root, source, client="斑马商业", parent_run_id=parent.run_id)
             )
             self.assertFalse((Path(child.input_dir) / "_file_hints.yaml").exists())
@@ -543,7 +546,7 @@ class PipelineResultAndOrchestratorTest(unittest.TestCase):
             raw = source / "交通银行流水.pdf"
             raw.write_bytes(b"%PDF-1.4\n")
 
-            parent = runner_runtime.Runner(runner_args(run_root, source, client="测试客户"))
+            parent = runner_runtime.PipelineRunner(runner_args(run_root, source, client="测试客户"))
             parent_raw = Path(parent.input_dir) / raw.name
             file_id = "md5:" + runner_runtime.md5(str(parent_raw))
             parent.write_stage_1_results({"files": {file_id: {
@@ -604,7 +607,7 @@ class PipelineResultAndOrchestratorTest(unittest.TestCase):
             args.ai_repair_attempt_increment = 1
             args.repair_result_snapshot = str(result_path)
             args.repair_result_sha256 = hashlib.sha256(result_path.read_bytes()).hexdigest()
-            child = runner_runtime.Runner(args)
+            child = runner_runtime.PipelineRunner(args)
 
             stage_result = child.stage_1_standardize()
             validation = child.validate_stage("stage_1_standardize")
@@ -615,6 +618,7 @@ class PipelineResultAndOrchestratorTest(unittest.TestCase):
             self.assertEqual(record["standardization_source"], "ai_repair")
             self.assertEqual(record["route"]["yaml_match_status"], "unmatched")
             self.assertEqual(validation["standardized_rows"], 1)
+            self.assertEqual(len(child.standardized_frames[file_id]["frame"]), 1)
 
     def test_downstream_stage_does_not_call_stage_validator(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -622,7 +626,7 @@ class PipelineResultAndOrchestratorTest(unittest.TestCase):
             source = root / "input"
             source.mkdir()
             (source / "流水.csv").write_text("raw", encoding="utf-8")
-            runner = runner_runtime.Runner(runner_args(root / "runs", source, client="斑马商业"))
+            runner = runner_runtime.PipelineRunner(runner_args(root / "runs", source, client="斑马商业"))
             runner.args.verbose = True
             Path(runner.receipt_dir).mkdir(parents=True, exist_ok=True)
             for stage_id, stage in runner.stages.items():
@@ -669,7 +673,7 @@ class PipelineResultAndOrchestratorTest(unittest.TestCase):
             source = root / "input"
             source.mkdir()
             (source / "流水.csv").write_text("raw", encoding="utf-8")
-            runner = runner_runtime.Runner(
+            runner = runner_runtime.PipelineRunner(
                 runner_args(root / "runs", source, client="斑马商业")
             )
             for stage_id, stage in runner.stages.items():
@@ -707,7 +711,7 @@ class PipelineResultAndOrchestratorTest(unittest.TestCase):
             source = root / "input"
             source.mkdir()
             (source / "流水.csv").write_text("raw", encoding="utf-8")
-            runner = runner_runtime.Runner(
+            runner = runner_runtime.PipelineRunner(
                 runner_args(root / "runs", source, client="斑马商业")
             )
             runner.stages["stage_1_standardize"]["status"] = "DONE"
@@ -735,7 +739,7 @@ class PipelineResultAndOrchestratorTest(unittest.TestCase):
             source = root / "input"
             source.mkdir()
             (source / "流水.csv").write_text("raw", encoding="utf-8")
-            runner = runner_runtime.Runner(
+            runner = runner_runtime.PipelineRunner(
                 runner_args(root / "runs", source, client="斑马商业")
             )
             file_results = {
@@ -778,7 +782,7 @@ class PipelineResultAndOrchestratorTest(unittest.TestCase):
             out = root / "artifacts"
             out.mkdir()
 
-            runner = runner_runtime.Runner.__new__(runner_runtime.Runner)
+            runner = runner_runtime.PipelineRunner.__new__(runner_runtime.PipelineRunner)
             runner.args = SimpleNamespace(client="客户")
             runner.out_dir = str(out)
             runner.pipeline_state = {}
@@ -819,7 +823,7 @@ class PipelineResultAndOrchestratorTest(unittest.TestCase):
             out = root / "artifacts"
             out.mkdir()
 
-            runner = runner_runtime.Runner.__new__(runner_runtime.Runner)
+            runner = runner_runtime.PipelineRunner.__new__(runner_runtime.PipelineRunner)
             runner.args = SimpleNamespace(client="客户")
             runner.out_dir = str(out)
             runner.pipeline_state = {}
@@ -855,7 +859,7 @@ class PipelineResultAndOrchestratorTest(unittest.TestCase):
                 str(out), "客户", tagged_rows=1, require_daily_balance=False)
 
     def test_stage_4_keeps_dataset_when_excel_side_effect_fails(self):
-        runner = runner_runtime.Runner.__new__(runner_runtime.Runner)
+        runner = runner_runtime.PipelineRunner.__new__(runner_runtime.PipelineRunner)
         runner.args = SimpleNamespace(client="客户")
         runner.out_dir = "/tmp/artifacts"
         runner.pipeline_state = {}
@@ -884,26 +888,44 @@ class PipelineResultAndOrchestratorTest(unittest.TestCase):
             work = Path(tmp)
             report = {"客户整合概览": {"整合交易数": 2, "整合账户数": 1}}
 
-            runner = runner_runtime.Runner.__new__(runner_runtime.Runner)
+            runner = runner_runtime.PipelineRunner.__new__(runner_runtime.PipelineRunner)
             runner.args = SimpleNamespace(client="客户")
             runner.work_dir = lambda: str(work)
             runner.load_stage_1_routes = lambda: {}
             runner.standardized_paths_from_results = lambda: [str(work / "input__standardized.csv")]
+            runner.standardized_frames = {"one": {"path": str(work / "input__standardized.csv"), "frame": pd.DataFrame({"交易唯一编号": ["TX-1"]})}}
 
             with patch.object(
                 runner_runtime.I,
                 "integrate_context_memory",
                 return_value=(pd.DataFrame({"交易唯一编号": ["TX-1"]}), report),
-            ):
+            ) as integrate:
                 with self.assertRaisesRegex(RuntimeError, "阶段二整合交易数不一致"):
                     runner.stage_2_integrate()
+                context = integrate.call_args.args[0]
+                self.assertEqual(context.inputs, ())
+                self.assertEqual(len(context.memory_inputs), 1)
+                self.assertEqual(runner.standardized_frames, {})
+
+    def test_stage_2_rejects_missing_memory_without_disk_fallback(self):
+        runner = runner_runtime.PipelineRunner.__new__(runner_runtime.PipelineRunner)
+        runner.standardized_frames = {}
+        with patch.object(runner_runtime.I, "integrate_context_memory") as integrate:
+            with self.assertRaisesRegex(RuntimeError, "缺少阶段一内存数据"):
+                runner.stage_2_integrate()
+            runner.standardized_frames = {"one": {"path": "/tmp/one.csv"}}
+            runner.standardized_paths_from_results = lambda: ["/tmp/one.csv", "/tmp/two.csv"]
+            with self.assertRaisesRegex(RuntimeError, "成功产物不一致"):
+                runner.stage_2_integrate()
+            integrate.assert_not_called()
+            self.assertEqual(len(runner.standardized_frames), 1)
 
     def test_stage_3_checks_input_output_row_count_inside_program(self):
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
             report = {"标签梳理概览": {"交易总数": 2, "规则命中率": 1.0}}
 
-            runner = runner_runtime.Runner.__new__(runner_runtime.Runner)
+            runner = runner_runtime.PipelineRunner.__new__(runner_runtime.PipelineRunner)
             runner.skill_dir = str(SKILL_ROOT)
             runner.work_dir = lambda: str(work)
             runner.integrated_transactions = pd.DataFrame({"交易唯一编号": ["TX-1", "TX-2"]})

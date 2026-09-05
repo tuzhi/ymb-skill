@@ -4,7 +4,6 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import patch
 
 
@@ -15,12 +14,15 @@ if str(SKILL_ROOT) not in sys.path:
 from runtime import runner as runner_runtime  # noqa: E402
 from runtime import result_store as result_store  # noqa: E402
 from runtime.models import SkillResult  # noqa: E402
+from runtime.models.execution_options import PipelineOptions
+from runtime.input_snapshot import prepare_input_snapshot
 
 
 def runner_args(run_root, folder, *, client="测试客户", parent_run_id=""):
-    return SimpleNamespace(
+    snapshot, _ = prepare_input_snapshot(str(folder), tempfile.mkdtemp(dir=Path(folder).parent))
+    return PipelineOptions(
         run_root=str(run_root),
-        folder=str(folder),
+        folder=snapshot,
         client=client,
         client_arg_provided=True,
         error_bundle_mode="safe",
@@ -97,7 +99,7 @@ class StageOneResultsAndQCTest(unittest.TestCase):
             source.mkdir()
             (source / "正常.pdf").write_bytes(b"good")
             (source / "失败.pdf").write_bytes(b"bad")
-            runner = runner_runtime.Runner(runner_args(root / "runs", source))
+            runner = runner_runtime.PipelineRunner(runner_args(root / "runs", source))
             runner.args.verbose = True
             Path(runner.receipt_dir).mkdir(parents=True, exist_ok=True)
 
@@ -152,7 +154,7 @@ class StageOneResultsAndQCTest(unittest.TestCase):
             (source / "流水.pdf").write_bytes(b"same-content")
             run_root = root / "runs"
 
-            parent = runner_runtime.Runner(runner_args(run_root, source))
+            parent = runner_runtime.PipelineRunner(runner_args(run_root, source))
             with patch.object(
                 runner_runtime.S,
                 "standardize_file",
@@ -160,7 +162,7 @@ class StageOneResultsAndQCTest(unittest.TestCase):
             ):
                 parent.stage_1_standardize()
 
-            child = runner_runtime.Runner(
+            child = runner_runtime.PipelineRunner(
                 runner_args(run_root, source, parent_run_id=parent.run_id)
             )
             with patch.object(
@@ -171,6 +173,8 @@ class StageOneResultsAndQCTest(unittest.TestCase):
                 result = child.stage_1_standardize()
 
             self.assertEqual(len(result["reused"]), 1)
+            self.assertEqual(len(child.standardized_frames), 1)
+            self.assertEqual(len(next(iter(child.standardized_frames.values()))["frame"]), 1)
             self.assertEqual(result["rerun"], [])
             record = next(iter(child.load_stage_1_results()["files"].values()))
             self.assertEqual(record["status"], "DONE")
@@ -186,7 +190,7 @@ class StageOneResultsAndQCTest(unittest.TestCase):
             (source / "流水.pdf").write_bytes(b"same-content")
             run_root = root / "runs"
 
-            parent = runner_runtime.Runner(runner_args(run_root, source))
+            parent = runner_runtime.PipelineRunner(runner_args(run_root, source))
             with patch.object(
                 runner_runtime.S,
                 "standardize_file",
@@ -203,7 +207,7 @@ class StageOneResultsAndQCTest(unittest.TestCase):
             }
             parent.write_stage_1_results(parent_results)
 
-            child = runner_runtime.Runner(
+            child = runner_runtime.PipelineRunner(
                 runner_args(run_root, source, parent_run_id=parent.run_id)
             )
             with patch.object(
@@ -229,7 +233,7 @@ class StageOneResultsAndQCTest(unittest.TestCase):
             run_root = root / "runs"
             failed_names = {"D.pdf", "E.pdf"}
 
-            parent = runner_runtime.Runner(runner_args(run_root, source))
+            parent = runner_runtime.PipelineRunner(runner_args(run_root, source))
 
             def parent_standardize(context):
                 if Path(context.path).name in failed_names:
@@ -254,7 +258,7 @@ class StageOneResultsAndQCTest(unittest.TestCase):
                 "ERROR",
             )
 
-            child = runner_runtime.Runner(
+            child = runner_runtime.PipelineRunner(
                 runner_args(run_root, source, parent_run_id=parent.run_id)
             )
             with patch.object(
@@ -289,7 +293,7 @@ class StageOneResultsAndQCTest(unittest.TestCase):
             (child_source / "B.pdf").write_bytes(b"same-content")
             run_root = root / "runs"
 
-            parent = runner_runtime.Runner(runner_args(run_root, parent_source))
+            parent = runner_runtime.PipelineRunner(runner_args(run_root, parent_source))
             with patch.object(
                 runner_runtime.S,
                 "standardize_file",
@@ -297,7 +301,7 @@ class StageOneResultsAndQCTest(unittest.TestCase):
             ):
                 parent.stage_1_standardize()
 
-            child = runner_runtime.Runner(
+            child = runner_runtime.PipelineRunner(
                 runner_args(run_root, child_source, parent_run_id=parent.run_id)
             )
             with patch.object(
@@ -326,7 +330,7 @@ class StageOneResultsAndQCTest(unittest.TestCase):
                 (child_source / name).write_bytes(content)
             run_root = root / "runs"
 
-            parent = runner_runtime.Runner(runner_args(run_root, parent_source))
+            parent = runner_runtime.PipelineRunner(runner_args(run_root, parent_source))
             with patch.object(
                 runner_runtime.S,
                 "standardize_file",
@@ -334,7 +338,7 @@ class StageOneResultsAndQCTest(unittest.TestCase):
             ):
                 parent.stage_1_standardize()
 
-            child = runner_runtime.Runner(
+            child = runner_runtime.PipelineRunner(
                 runner_args(run_root, child_source, parent_run_id=parent.run_id)
             )
             with patch.object(
@@ -357,7 +361,7 @@ class StageOneResultsAndQCTest(unittest.TestCase):
             source.mkdir()
             (source / "A.pdf").write_bytes(b"same-content")
             (source / "B.pdf").write_bytes(b"same-content")
-            runner = runner_runtime.Runner(runner_args(root / "runs", source))
+            runner = runner_runtime.PipelineRunner(runner_args(root / "runs", source))
 
             with patch.object(
                 runner_runtime.S,
@@ -375,7 +379,7 @@ class StageOneResultsAndQCTest(unittest.TestCase):
             source = root / "input"
             source.mkdir()
             (source / "流水.pdf").write_bytes(b"content")
-            runner = runner_runtime.Runner(runner_args(root / "runs", source))
+            runner = runner_runtime.PipelineRunner(runner_args(root / "runs", source))
 
             with patch.object(
                 runner_runtime.S,
@@ -405,7 +409,7 @@ class StageOneResultsAndQCTest(unittest.TestCase):
             root = Path(tmp)
             source = root / "input"
             source.mkdir()
-            runner = runner_runtime.Runner(runner_args(root / "runs", source))
+            runner = runner_runtime.PipelineRunner(runner_args(root / "runs", source))
 
             def declared_stage_1(work):
                 output = Path(work) / "流水__standardized.csv"

@@ -1,6 +1,6 @@
 """Service 与 PipelineRunner 的内部执行参数。"""
 
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field
 from typing import Any
 
 
@@ -23,8 +23,3 @@ class PipelineOptions:
     repair_result_sha256: str = ""
     routing_rules_snapshot: Any = None
     file_passwords: dict[str, str] = field(default_factory=dict, repr=False)
-
-    @classmethod
-    def from_legacy(cls, args):
-        """仅在 Runner 边界兼容历史 Namespace 调用，并复制参数避免修改调用方。"""
-        return cls(**{f.name: getattr(args, f.name) for f in fields(cls) if hasattr(args, f.name)})

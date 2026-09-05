@@ -11,6 +11,7 @@ import time
 import traceback
 import zipfile
 from datetime import datetime, timedelta, timezone
+from dataclasses import replace
 from typing import Mapping
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -36,7 +37,6 @@ from runtime.execution_plan import (
 from runtime.input_snapshot import (
     collect_input_files,
     is_token_vault_secret_artifact,
-    prepare_input_snapshot,
     sha256,
 )
 from runtime.input_hints import consume_file_password_hints
@@ -337,8 +337,10 @@ def load_parent_run_context(run_root, parent_run_id):
 
 
 class PipelineRunner:
-    def __init__(self, args, *, prepared_input=False):
-        args = PipelineOptions.from_legacy(args)
+    def __init__(self, args: PipelineOptions):
+        if not isinstance(args, PipelineOptions):
+            raise TypeError("args 必须是 PipelineOptions")
+        args = replace(args)
         self.args = args
         self.skill_dir = SKILL_DIR
         self.pipeline_result_template_path = pipeline_result_template_path(self.skill_dir)
@@ -356,7 +358,7 @@ class PipelineRunner:
         )
         self.token_usage_path = os.path.join(self.run_dir, "token_usage.json")
         os.makedirs(self.out_dir, exist_ok=True)
-        if bool(getattr(self.args, "verbose", False)):
+        if self.args.verbose:
             os.makedirs(self.receipt_dir, exist_ok=True)
         self.warning_events = []
         self.receipt_sequence = 0
@@ -390,14 +392,11 @@ class PipelineRunner:
                     f"父运行客户名称不一致：父运行={parent_client}，本次显式参数={args.client}"
                 )
             args.client = parent_client
-        if prepared_input:
-            # Service 转交自有临时目录；移动后 Run 独占输入，不再复制整批文件。
-            self.input_dir = os.path.join(self.run_dir, "input")
-            if os.path.exists(self.input_dir):
-                raise FileExistsError(f"Run 输入目录已存在：{self.input_dir}")
-            shutil.move(self.original_input_folder, self.input_dir)
-        else:
-            self.input_dir, _ = prepare_input_snapshot(self.original_input_folder, self.run_dir)
+        # Service 转交自有临时目录；移动后 Run 独占输入。
+        self.input_dir = os.path.join(self.run_dir, "input")
+        if os.path.exists(self.input_dir):
+            raise FileExistsError(f"Run 输入目录已存在：{self.input_dir}")
+        shutil.move(self.original_input_folder, self.input_dir)
         compatibility_passwords = consume_file_password_hints(self.input_dir)
         # 显式 SDK/专家参数是正式契约，优先于历史 YAML 兼容输入。
         self.file_passwords = {
@@ -678,7 +677,7 @@ class PipelineRunner:
     def emit(self, level, code, message, **extra):
         event = {"at": now(), "level": level, "code": code, "message": message}
         event.update(extra)
-        verbose = bool(getattr(self.args, "verbose", False))
+        verbose = self.args.verbose
         if verbose:
             with open(self.event_path, "a", encoding="utf-8") as f:
                 f.write(json.dumps(event, ensure_ascii=False) + "\n")
@@ -687,7 +686,7 @@ class PipelineRunner:
             self.warning_events.append(event)
 
     def receipt(self, stage, status, details=None):
-        if not bool(getattr(self.args, "verbose", False)):
+        if not self.args.verbose:
             return None
         row = {"stage": stage, "status": status, "at": now(), "details": details or {}}
         self.receipt_sequence += 1
@@ -865,7 +864,7 @@ class PipelineRunner:
 
     def input_relative_path(self, path):
         input_root = os.path.abspath(
-            getattr(self, "input_dir", getattr(self.args, "folder", self.run_dir))
+            getattr(self, "input_dir", self.args.folder)
         )
         resolved = os.path.abspath(path)
         if os.path.commonpath([input_root, resolved]) != input_root:
@@ -1192,7 +1191,7 @@ class PipelineRunner:
         current_ids = {file_id for file_id, _path, _name in descriptors}
         removed = sorted(set(parent_files) - current_ids)
 
-        file_sleep_seconds = max(0.0, float(getattr(self.args, "file_sleep_seconds", 0) or 0))
+        file_sleep_seconds = max(0.0, float(self.args.file_sleep_seconds or 0))
         for index, (file_id, path, name) in enumerate(descriptors, 1):
             parent_record = parent_files.get(file_id)
             decision = "ADDED" if parent_record is None else "RERUN"
@@ -1485,22 +1484,18 @@ class PipelineRunner:
         )
 
     def stage_2_integrate(self):
-        standardized_inputs = self.standardized_paths_from_results()
-        memory_inputs = list(getattr(self, "standardized_frames", {}).values())
+        memory_inputs = list(self.standardized_frames.values())
+        if not memory_inputs:
+            raise RuntimeError("阶段二缺少阶段一内存数据")
+        expected = {os.path.abspath(path) for path in self.standardized_paths_from_results()}
+        actual = {os.path.abspath(item["path"]) for item in memory_inputs}
+        if actual != expected:
+            raise RuntimeError("阶段二内存数据与阶段一成功产物不一致")
         # 所有权先从 Pipeline 移出；Stage 2 的 load_inputs 会在 concat 后继续清空列表。
-        if hasattr(self, "standardized_frames"):
-            self.standardized_frames.clear()
-        memory_paths = {os.path.abspath(str(item["path"])) for item in memory_inputs}
-        standardized_inputs = [
-            path for path in standardized_inputs
-            if os.path.abspath(path) not in memory_paths
-        ]
-        if not standardized_inputs:
-            # 没有内存输入时才兼容历史 run；正常新 Run 不再回读 Stage 1 CSV。
-            standardized_inputs = [] if memory_inputs else [self.work_dir()]
+        self.standardized_frames.clear()
         integrated, report = I.integrate_context_memory(IntegrationContext.create(
             self.args.client,
-            standardized_inputs,
+            [],
             out_dir=self.work_dir(),
             file_routes=self.load_stage_1_routes(),
             memory_inputs=memory_inputs,
@@ -1644,7 +1639,7 @@ class PipelineRunner:
         raise RuntimeError(f"未知阶段验证器：{stage_id}")
 
     def bundle(self, level):
-        if getattr(self.args, "error_bundle_mode", "none") == "none":
+        if self.args.error_bundle_mode == "none":
             return ""
         bundle = self.bundle_path(level)
         with zipfile.ZipFile(bundle, "w", zipfile.ZIP_DEFLATED) as zf:
@@ -1671,7 +1666,7 @@ class PipelineRunner:
         return bundle
 
     def bundle_path(self, level):
-        mode = getattr(self.args, "error_bundle_mode", "none")
+        mode = self.args.error_bundle_mode
         if mode == "none":
             return ""
         return os.path.join(self.run_dir, f"{self.run_id}__{level}__{mode}.zip")
@@ -1962,7 +1957,7 @@ class PipelineRunner:
             unexpected_failure = self.run_result.next_action == R.NextAction.EXECUTE_PIPELINE
             if unexpected_failure:
                 traceback_ref = RS.PIPELINE_RESULT_FILENAME
-                if bool(getattr(self.args, "verbose", False)):
+                if self.args.verbose:
                     traceback_ref = "traceback.txt"
                     with open(os.path.join(self.run_dir, traceback_ref), "w", encoding="utf-8") as f:
                         f.write(traceback.format_exc())
@@ -1981,7 +1976,3 @@ class PipelineRunner:
             if bundle:
                 self.bundle("ERROR")
             return self._pipeline_execution_result(1, exc)
-
-
-# 临时兼容历史导入；新代码统一使用 PipelineRunner。
-Runner = PipelineRunner

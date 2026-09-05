@@ -5,7 +5,6 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import patch
 
 
@@ -15,6 +14,7 @@ if str(SKILL_ROOT) not in sys.path:
 
 from runtime import input_snapshot  # noqa: E402
 from runtime import runner as runner_runtime  # noqa: E402
+from runtime.models.execution_options import PipelineOptions
 
 
 class OrchestratorManifestTest(unittest.TestCase):
@@ -74,8 +74,8 @@ class OrchestratorManifestTest(unittest.TestCase):
 </Properties>"""
             with zipfile.ZipFile(converted, "w") as archive:
                 archive.writestr("docProps/custom.xml", custom_properties)
-            runner = runner_runtime.Runner.__new__(runner_runtime.Runner)
-            runner.args = SimpleNamespace(folder=str(source), client="测试客户", account_type=None)
+            runner = runner_runtime.PipelineRunner.__new__(runner_runtime.PipelineRunner)
+            runner.args = PipelineOptions(run_root="", folder=str(source), client="测试客户")
             runner.out_dir = str(root / "output")
             runner.run_dir = str(root)
             self._configure_pipeline_state(runner)
@@ -99,8 +99,8 @@ class OrchestratorManifestTest(unittest.TestCase):
             statement = source / "零交易对账单.pdf"
             statement.write_bytes(b"%PDF-1.4\n")
 
-            runner = runner_runtime.Runner.__new__(runner_runtime.Runner)
-            runner.args = SimpleNamespace(folder=str(source), client="测试客户", account_type=None)
+            runner = runner_runtime.PipelineRunner.__new__(runner_runtime.PipelineRunner)
+            runner.args = PipelineOptions(run_root="", folder=str(source), client="测试客户")
             runner.out_dir = str(root / "output")
             runner.run_dir = str(root)
             self._configure_pipeline_state(runner)
@@ -128,8 +128,8 @@ class OrchestratorManifestTest(unittest.TestCase):
             statement = source / "招商银行交易流水.pdf"
             statement.write_bytes(b"%PDF-1.4\n")
 
-            runner = runner_runtime.Runner.__new__(runner_runtime.Runner)
-            runner.args = SimpleNamespace(folder=str(source), client="测试客户", account_type=None)
+            runner = runner_runtime.PipelineRunner.__new__(runner_runtime.PipelineRunner)
+            runner.args = PipelineOptions(run_root="", folder=str(source), client="测试客户")
             runner.out_dir = str(root / "output")
             runner.run_dir = str(root)
             self._configure_pipeline_state(runner)
@@ -157,8 +157,8 @@ class OrchestratorManifestTest(unittest.TestCase):
             statement = nested / "流水.pdf"
             statement.write_bytes(b"%PDF-1.4\n")
 
-            runner = runner_runtime.Runner.__new__(runner_runtime.Runner)
-            runner.args = SimpleNamespace(folder=str(source), client="测试客户", account_type=None)
+            runner = runner_runtime.PipelineRunner.__new__(runner_runtime.PipelineRunner)
+            runner.args = PipelineOptions(run_root="", folder=str(source), client="测试客户")
             runner.out_dir = str(root / "output")
             runner.run_dir = str(root)
             self._configure_pipeline_state(runner)
@@ -188,8 +188,8 @@ class OrchestratorManifestTest(unittest.TestCase):
             empty_source.write_bytes(b"%PDF-1.4\nempty")
             valid_source.write_bytes(b"%PDF-1.4\nvalid")
 
-            runner = runner_runtime.Runner.__new__(runner_runtime.Runner)
-            runner.args = SimpleNamespace(folder=str(source), client="测试客户", account_type=None)
+            runner = runner_runtime.PipelineRunner.__new__(runner_runtime.PipelineRunner)
+            runner.args = PipelineOptions(run_root="", folder=str(source), client="测试客户")
             runner.out_dir = str(root / "output")
             runner.run_dir = str(root)
             self._configure_pipeline_state(runner)
@@ -375,24 +375,24 @@ class OrchestratorManifestTest(unittest.TestCase):
 
             self.assertFalse((root / "escape.csv").exists())
 
-    def test_runner_uses_extracted_zip_snapshot_as_input(self):
+    def test_runner_accepts_prepared_zip_snapshot_as_input(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             zip_path = root / "客户.zip"
             with zipfile.ZipFile(zip_path, "w") as zf:
                 zf.writestr("客户/流水.csv", "raw")
 
-            args = SimpleNamespace(
+            snapshot, _ = input_snapshot.prepare_input_snapshot(str(zip_path), str(root / "prepared"))
+            args = PipelineOptions(
                 run_root=str(root / "runs"),
-                folder=str(zip_path),
+                folder=snapshot,
                 client="客户",
                 client_arg_provided=False,
-                client_explicit=False,
                 error_bundle_mode="full",
                 parent_run_id="",
                 rerun_reason="",
             )
-            runner = runner_runtime.Runner(args)
+            runner = runner_runtime.PipelineRunner(args)
 
             self.assertEqual(Path(runner.args.folder), Path(runner.run_dir) / "input")
             self.assertEqual(
@@ -410,10 +410,10 @@ class OrchestratorManifestTest(unittest.TestCase):
             (summary / "token_vault_manifest.json").write_text("secret", encoding="utf-8")
             (summary / "tokenized_batch_bundle_token_vault_ref.json").write_text("ref", encoding="utf-8")
 
-            runner = runner_runtime.Runner.__new__(runner_runtime.Runner)
+            runner = runner_runtime.PipelineRunner.__new__(runner_runtime.PipelineRunner)
             runner.run_id = "test-run"
             runner.run_dir = str(root / "run")
-            runner.args = SimpleNamespace(folder=str(input_dir), error_bundle_mode="full")
+            runner.args = PipelineOptions(run_root="", client="", folder=str(input_dir), error_bundle_mode="full")
             Path(runner.run_dir).mkdir()
             (Path(runner.run_dir) / "events.jsonl").write_text("", encoding="utf-8")
 
@@ -456,13 +456,13 @@ class OrchestratorManifestTest(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            runner = runner_runtime.Runner.__new__(runner_runtime.Runner)
-            runner.args = SimpleNamespace(
+            runner = runner_runtime.PipelineRunner.__new__(runner_runtime.PipelineRunner)
+            runner.args = PipelineOptions(
+                run_root="",
                 folder=str(bundle),
                 client="tokenized_batch_bundle",
                 account_type=None,
                 client_arg_provided=False,
-                client_explicit=False,
             )
             runner.out_dir = str(tmp_path / "artifacts")
             runner.run_dir = str(tmp_path)
@@ -474,6 +474,7 @@ class OrchestratorManifestTest(unittest.TestCase):
 
             self.assertEqual(result["mode"], "manifest_declared_standardized_input")
             self.assertEqual(result["processed_files"], 2)
+            self.assertEqual(len(runner.standardized_frames), 2)
             self.assertEqual(result["upstream_manifest"]["schema_version"], "bank-statement-standardization.manifest/v1")
             self.assertEqual(runner.args.client, "tokenized_batch_bundle")
             self.assertEqual(
@@ -534,7 +535,7 @@ class OrchestratorManifestTest(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            runner = runner_runtime.Runner.__new__(runner_runtime.Runner)
+            runner = runner_runtime.PipelineRunner.__new__(runner_runtime.PipelineRunner)
             runner.run_id = "run-1"
             runner.pipeline_result_template_path = str(template)
             runner.pipeline_result_path = str(runtime)
