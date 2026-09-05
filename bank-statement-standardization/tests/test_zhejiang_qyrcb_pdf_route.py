@@ -20,16 +20,10 @@ if str(CORE_PACKAGE) not in sys.path:
     sys.path.insert(0, str(CORE_PACKAGE))
 
 from _paths import TESTDATA_ROOT  # noqa: E402
+from _pdf_route_test_helper import match_pdf_route  # noqa: E402
 SPEC = importlib.util.spec_from_file_location("standardize", ROOT / "runtime" / "standardize.py")
 standardize = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(standardize)
-
-ROUTER_SPEC = importlib.util.spec_from_file_location(
-    "router",
-    CORE_PACKAGE / "ymb_standardization_core" / "readers" / "router.py")
-router = importlib.util.module_from_spec(ROUTER_SPEC)
-ROUTER_SPEC.loader.exec_module(router)
-
 
 class ZhejiangQingyuanRuralCommercialPdfRouteTests(unittest.TestCase):
     def test_zhejiang_qyrcb_requires_qingyuan_heading(self):
@@ -43,7 +37,7 @@ class ZhejiangQingyuanRuralCommercialPdfRouteTests(unittest.TestCase):
             "2025-06-13 人民币 汇出 -64.00 20558.46"
         )
 
-        result = router.route_pdf(text, 0, 1)
+        result = match_pdf_route(text, 0, 1)
 
         self.assertNotIn("parser", result)
         self.assertEqual(result["decision"], "unmatched")

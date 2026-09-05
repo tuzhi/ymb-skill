@@ -505,16 +505,22 @@ class PipelineResultAndOrchestratorTest(unittest.TestCase):
                     "TX-1,2026-01-01 00:00:00,62170001,1,,1,10,流水.csv,1\n",
                     encoding="utf-8",
                 )
-                child.write_stage_1_routes(str(work), {
-                    "流水__standardized.csv": {
-                        "fingerprint_id": "",
-                        "series_family": "",
-                        "router_bank": "未识别",
-                        "reader_id": "ai_repair",
-                        "account_type": "未知",
-                        "yaml_match_status": "unmatched",
-                    }
-                })
+                output = work / "流水__standardized.csv"
+                child.write_stage_1_results({"files": {
+                    f"md5:{runner_runtime.md5(output)}": {
+                        "name": output.name,
+                        "status": "DONE",
+                        "output": output.relative_to(child.run_dir).as_posix(),
+                        "route": {
+                            "fingerprint_id": "",
+                            "series_family": "",
+                            "router_bank": "未识别",
+                            "reader_id": "ai_repair",
+                            "account_type": "未知",
+                            "yaml_match_status": "unmatched",
+                        },
+                    },
+                }})
                 return {"standardized_files": 1}
 
             child.execute_stage_script = lambda stage_id: fixed_stage_1()
@@ -753,17 +759,10 @@ class PipelineResultAndOrchestratorTest(unittest.TestCase):
                 context_ref="pipeline_result.json",
             )
 
-            with (
-                patch.object(
-                    runner_runtime,
-                    "read_json_if_exists",
-                    side_effect=AssertionError("不应回读 Stage 1 文件"),
-                ),
-                patch.object(
-                    runner_runtime.Q,
-                    "load_results",
-                    side_effect=AssertionError("不应回读 QC 文件"),
-                ),
+            with patch.object(
+                runner_runtime,
+                "read_json_if_exists",
+                side_effect=AssertionError("不应回读 Stage 1 文件"),
             ):
                 execution = runner._pipeline_execution_result(0)
 

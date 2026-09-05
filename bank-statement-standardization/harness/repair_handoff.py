@@ -9,6 +9,7 @@ import hashlib
 import json
 
 from runtime import failure_policy as F
+from runtime.input_snapshot import sha256
 from runtime.models import skill_result as R
 from runtime import result_store as RS
 from runtime.result_store import atomic_write_json
@@ -28,14 +29,6 @@ def read_object(path: str | Path) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise ValueError(f"JSON 必须是 object：{path}")
     return value
-
-
-def sha256(path: str | Path) -> str:
-    digest = hashlib.sha256()
-    with Path(path).open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def _canonical_hash(value: object) -> str:

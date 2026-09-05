@@ -17,6 +17,7 @@ if str(CORE_PACKAGE) not in sys.path:
     sys.path.insert(0, str(CORE_PACKAGE))
 
 from _paths import TESTDATA_ROOT  # noqa: E402
+from _pdf_route_test_helper import match_pdf_route  # noqa: E402
 ROUTER_SPEC = importlib.util.spec_from_file_location(
     "router",
     CORE_PACKAGE / "ymb_standardization_core" / "readers" / "router.py")
@@ -28,13 +29,16 @@ from ymb_standardization_core.readers.routing.rule_loader import (  # noqa: E402
     apply_required_reader_header_gate,
     fingerprint_md5,
     load_pdf_route_rules,
+    match_reader_date_formats,
+    match_reader_probe,
     validate_routing_rule_items,
 )
 from ymb_standardization_core.readers.registry import FunctionPdfReader, PdfReaderRegistry  # noqa: E402
-from ymb_standardization_core.readers.pdf import common, coordinate_table, table  # noqa: E402
+from ymb_standardization_core.readers.pdf import common, coordinate_table, line_table, table  # noqa: E402
 from ymb_standardization_core.readers.pdf_input import (  # noqa: E402
     _extract_first_page_text,
     _prepare_pdf_reader_view,
+    _probe_route_candidates,
     _route_pdf_from_text,
     read_pdf_rows,
 )
@@ -241,7 +245,7 @@ class PdfRouterDecisionTests(unittest.TestCase):
 
         text = _extract_first_page_text(pdf)
         with mock.patch(
-            "ymb_standardization_core.readers.router.route_pdf",
+            "ymb_standardization_core.readers.router.collect_pdf_route_candidates",
             return_value={"decision": "matched"},
         ):
             _route_pdf_from_text(pdf, text, ())
@@ -581,6 +585,176 @@ class PdfRouterDecisionTests(unittest.TestCase):
             self.assertEqual(len(rows) - 1, 1377)
         finally:
             table._extract_pdf_tables_default = original
+
+    def test_line_table_normalizes_split_datetime_from_declared_format(self):
+        rows = [
+            ["交易时间", "余额"],
+            ["2026-08-1815:27:43", "580101.44"],
+        ]
+
+        normalized = line_table._normalize_datetimes(
+            rows,
+            ["yyyy-mm-dd hh:mm:ss"],
+        )
+
+        self.assertEqual(normalized[1][0], "2026-08-18 15:27:43")
+        self.assertEqual(rows[1][0], "2026-08-1815:27:43")
+
+    def test_reader_rows_report_only_expected_date_patterns(self):
+        rows = [
+            ["交易时间", "余额"],
+            ["2026-08-18 15:27:43", "580101.44"],
+        ]
+
+        result = match_reader_date_formats(
+            ["yyyy-mm-dd hh:mm:ss", "yyyy/mm/dd hh:mm:ss"],
+            rows,
+        )
+
+        self.assertEqual(result, ["yyyy-mm-dd hh:mm:ss"])
+
+    def test_reader_rows_allow_declared_date_before_compact_time(self):
+        result = match_reader_date_formats(
+            ["yyyy-mm-dd"],
+            [["交易日期"], ["2025-01-1517:42:45"]],
+        )
+
+        self.assertEqual(result, ["yyyy-mm-dd"])
+
+    def test_reader_date_column_can_match_date_part_of_declared_datetime(self):
+        result = match_reader_date_formats(
+            ["yyyy-mm-dd hh:mm:ss"],
+            [["记账日期", "余额"], ["2025-06-05", "50.09"]],
+        )
+
+        self.assertEqual(result, ["yyyy-mm-dd hh:mm:ss"])
+
+    def test_candidate_reader_probe_must_satisfy_its_yaml_before_selection(self):
+        probe = {
+            "id": "md5:test",
+            "fingerprint_id": "md5:test",
+            "reader_id": "pdfplumber_line_table",
+            "reader_probe_headers": ["交易时间", "余额"],
+            "date_formats": ["yyyy-mm-dd hh:mm:ss"],
+            "missing_required_columns": [],
+        }
+        route = {
+            "decision": "candidate_probe",
+            "reader_id": "none",
+            "candidates": [probe],
+        }
+        rows = [
+            ["交易时间", "余额"],
+            ["2026-08-18 15:27:43", "580101.44"],
+        ]
+        pdf = mock.Mock(pages=[object(), object()], metadata={})
+
+        with (
+            mock.patch(
+                "ymb_standardization_core.readers.pdf_input._prepare_pdf_reader_view",
+                return_value=pdf,
+            ),
+            mock.patch(
+                "ymb_standardization_core.readers.pdf_input._probe_pdf_rows_by_reader",
+                return_value=rows,
+            ),
+        ):
+            result_route = _probe_route_candidates(pdf, "账户明细", route)
+
+        self.assertEqual(result_route["decision"], "matched")
+        self.assertEqual(result_route["fingerprint_id"], "md5:test")
+        self.assertEqual(
+            result_route["date_format_evidence"],
+            ["yyyy-mm-dd hh:mm:ss"],
+        )
+
+    def test_probe_selects_only_candidate_whose_reader_rows_match_yaml(self):
+        candidates = [
+            {
+                "id": "md5:wrong",
+                "fingerprint_id": "md5:wrong",
+                "reader_id": "pdfplumber_table",
+                "reader_probe_headers": ["交易日期", "支出金额"],
+                "date_formats": [],
+                "missing_required_columns": [],
+            },
+            {
+                "id": "md5:right",
+                "fingerprint_id": "md5:right",
+                "reader_id": "pdfplumber_line_table",
+                "reader_probe_headers": ["交易时间", "收入金额"],
+                "date_formats": [],
+                "missing_required_columns": [],
+            },
+        ]
+        route = {
+            "decision": "candidate_probe",
+            "reader_id": "none",
+            "candidates": candidates,
+        }
+        pdf = mock.Mock(pages=[object()], metadata={})
+
+        def probe_rows(_pdf, _reader_id, candidate):
+            if candidate["fingerprint_id"] == "md5:right":
+                return [["交易时间", "收入金额"], ["2026-08-18", "1.00"]]
+            return [["账号", "户名"], ["1", "某公司"]]
+
+        with (
+            mock.patch(
+                "ymb_standardization_core.readers.pdf_input._prepare_pdf_reader_view",
+                return_value=pdf,
+            ),
+            mock.patch(
+                "ymb_standardization_core.readers.pdf_input._probe_pdf_rows_by_reader",
+                side_effect=probe_rows,
+            ),
+        ):
+            result = _probe_route_candidates(pdf, "交易明细", route)
+
+        self.assertEqual(result["decision"], "matched")
+        self.assertEqual(result["fingerprint_id"], "md5:right")
+
+    def test_reader_probe_rejects_candidate_with_wrong_headers(self):
+        result = match_reader_probe(
+            {
+                "reader_probe_headers": ["交易时间", "账户余额"],
+                "date_formats": [],
+            },
+            [["日期", "余额"], ["2026-08-18", "1.00"]],
+        )
+
+        self.assertIsNone(result)
+
+    def test_reader_probe_does_not_reuse_page_text_date_evidence(self):
+        result = match_reader_probe(
+            {
+                "reader_probe_headers": ["交易时间", "账户余额"],
+                "date_formats": ["yyyy-mm-dd hh:mm:ss"],
+                "date_format_evidence": ["yyyy-mm-dd hh:mm:ss"],
+            },
+            [["交易时间", "账户余额"], ["无法解析", "1.00"]],
+        )
+
+        self.assertIsNone(result)
+
+    def test_line_table_candidate_probe_reads_only_first_page(self):
+        pdf = mock.Mock(pages=[object(), object()], metadata={})
+        rows = [["交易时间"], ["2026-08-1815:27:43"]]
+
+        with mock.patch.object(
+            line_table,
+            "_extract_pdf_tables_from_horizontal_lines",
+            return_value=rows,
+        ) as extract:
+            result = line_table.READER.probe(
+                pdf,
+                {"date_formats": ["yyyy-mm-dd hh:mm:ss"]},
+            )
+
+        self.assertEqual(result[1][0], "2026-08-18 15:27:43")
+        probe_pdf = extract.call_args.args[0]
+        self.assertEqual(len(probe_pdf.pages), 1)
+        extract.assert_called_once_with(probe_pdf)
 
     def test_pdfplumber_coordinate_table_reader_groups_separator_rows(self):
         path = (
@@ -939,7 +1113,7 @@ class PdfRouterDecisionTests(unittest.TestCase):
             "交易单号 交易时间 交易类型 收/支/其他 交易方式 金额(元) 交易对方 商户单号"
         )
 
-        result = router.route_pdf(text, 1, 1)
+        result = match_pdf_route(text, 1, 1)
 
         self.assertNotIn("parser", result)
         self.assertEqual(result["reader_id"], "pdfplumber_table")
@@ -959,7 +1133,7 @@ class PdfRouterDecisionTests(unittest.TestCase):
             "lines": ["交易单号 交易时间 交易类型 收/支/其他 交易方式 金额(元)"],
         }
 
-        result = router.route_pdf(text, 1, 1, context=context)
+        result = match_pdf_route(text, 1, 1, context=context)
 
         self.assertNotIn("parser", result)
         self.assertEqual(result["fingerprint_id"], "md5:736db5142663fe121ee00a19d869e2a9")
@@ -978,7 +1152,7 @@ class PdfRouterDecisionTests(unittest.TestCase):
             "05-01-26 10:00 Transfer 100.00"
         )
 
-        result = router.route_pdf(text, 0, 1)
+        result = match_pdf_route(text, 0, 1)
 
         self.assertNotIn("parser", result)
         self.assertIn(result["fingerprint_id"], {'md5:9e511d80594efdc217b4ce8a6d1cfd5a'})
@@ -996,14 +1170,13 @@ class PdfRouterDecisionTests(unittest.TestCase):
         }])
 
     def test_abc_pdf_route_requires_transaction_header_columns(self):
-        result = router.route_pdf("中国农业银行账户活期交易明细清单", 0, 1)
+        result = match_pdf_route("中国农业银行账户活期交易明细清单", 0, 1)
 
         self.assertNotIn("parser", result)
         self.assertEqual(result["decision"], "unmatched")
         self.assertEqual(result["reader_id"], "none")
 
     def test_optional_qc_column_keeps_fingerprint_and_reports_incomplete_export(self):
-        original = router.load_pdf_route_rules
         rule = PdfRouteRule(
             id="md5:test-optional-qc",
             reader_id="pdfplumber_coordinate_table",
@@ -1026,26 +1199,24 @@ class PdfRouterDecisionTests(unittest.TestCase):
             has_fingerprint=True,
         )
         context = {"metadata": {"Producer": "UnitTest"}}
-        try:
-            router.load_pdf_route_rules = lambda: [rule]
+        incomplete = match_pdf_route(
+            "测试银行交易流水 交易时间 交易金额 账户余额", 0, 1,
+            context=context,
+            rules=[rule],
+        )
+        complete = match_pdf_route(
+            "测试银行交易流水 交易时间 交易金额 账户余额 对手信息", 0, 1,
+            context=context,
+            rules=[rule],
+        )
 
-            incomplete = router.route_pdf(
-                "测试银行交易流水 交易时间 交易金额 账户余额", 0, 1, context=context
-            )
-            complete = router.route_pdf(
-                "测试银行交易流水 交易时间 交易金额 账户余额 对手信息", 0, 1,
-                context=context,
-            )
-
-            self.assertEqual(incomplete["decision"], "matched_incomplete")
-            self.assertEqual(incomplete["fingerprint_id"], "md5:test-optional-qc")
-            self.assertEqual(incomplete["bank"], "测试银行")
-            self.assertEqual(incomplete["missing_required_columns"], ["对手信息"])
-            self.assertEqual(incomplete["missing_hints"], ["请重新导出并勾选“对手信息”"])
-            self.assertEqual(complete["decision"], "matched")
-            self.assertEqual(complete["optional_columns_evidence"], ["对手信息"])
-        finally:
-            router.load_pdf_route_rules = original
+        self.assertEqual(incomplete["decision"], "matched_incomplete")
+        self.assertEqual(incomplete["fingerprint_id"], "md5:test-optional-qc")
+        self.assertEqual(incomplete["bank"], "测试银行")
+        self.assertEqual(incomplete["missing_required_columns"], ["对手信息"])
+        self.assertEqual(incomplete["missing_hints"], ["请重新导出并勾选“对手信息”"])
+        self.assertEqual(complete["decision"], "matched")
+        self.assertEqual(complete["optional_columns_evidence"], ["对手信息"])
 
     def test_required_reader_headers_are_checked_after_pdf_reader(self):
         route = {
@@ -1080,37 +1251,32 @@ class PdfRouterDecisionTests(unittest.TestCase):
         self.assertIn("请重新导出完整流水", incomplete["missing_hints"][0])
 
     def test_specialized_route_without_yaml_fingerprint_falls_back_to_generic(self):
-        original = router.load_pdf_route_rules
-        try:
-            router.load_pdf_route_rules = lambda: [
-                PdfRouteRule(
-                    id="md5:test",
-                                        reader_id="pdfplumber_table",
-                    file_type="pdf",
-                    bank="测试银行",
-                    account_type="未知",
-                    column_mapping={},
-                    identity_any=["测试银行"],
-                    column_markers=["交易时间", "账户余额"],
-                    metadata_all={},
-                    style_all=[],
-                    date_format_any=[],
-                )
-            ]
+        rule = PdfRouteRule(
+            id="md5:test",
+            reader_id="pdfplumber_table",
+            file_type="pdf",
+            bank="测试银行",
+            account_type="未知",
+            column_mapping={},
+            identity_any=["测试银行"],
+            column_markers=["交易时间", "账户余额"],
+            metadata_all={},
+            style_all=[],
+            date_format_any=[],
+        )
 
-            result = router.route_pdf("测试银行 交易时间 账户余额", 0, 1)
+        result = match_pdf_route(
+            "测试银行 交易时间 账户余额", 0, 1, rules=[rule]
+        )
 
-            self.assertNotIn("parser", result)
-            self.assertEqual(result["decision"], "unmatched")
-            self.assertEqual(result["reader_id"], "none")
-            self.assertIn("candidate_fingerprints", result)
-            self.assertEqual(result["candidate_fingerprints"][0]["reader_id"], "pdfplumber_table")
-            self.assertEqual(result["candidate_fingerprints"][0]["reason"], "missing_yaml_fingerprint")
-        finally:
-            router.load_pdf_route_rules = original
+        self.assertNotIn("parser", result)
+        self.assertEqual(result["decision"], "unmatched")
+        self.assertEqual(result["reader_id"], "none")
+        self.assertIn("candidate_fingerprints", result)
+        self.assertEqual(result["candidate_fingerprints"][0]["reader_id"], "pdfplumber_table")
+        self.assertEqual(result["candidate_fingerprints"][0]["reason"], "missing_yaml_fingerprint")
 
     def test_multiple_strict_fingerprint_matches_are_ambiguous(self):
-        original = router.load_pdf_route_rules
         rules = []
         for parser_name in ("first_pdf", "second_pdf"):
             rules.append(PdfRouteRule(
@@ -1127,18 +1293,18 @@ class PdfRouterDecisionTests(unittest.TestCase):
                 date_format_any=[],
                 has_fingerprint=True,
             ))
-        try:
-            router.load_pdf_route_rules = lambda: rules
-            context = {"metadata": {"Producer": "UnitTest"}, "styles": [], "lines": [], "date_patterns": []}
+        context = {"metadata": {"Producer": "UnitTest"}, "styles": [], "lines": [], "date_patterns": []}
 
-            result = router.route_pdf("测试银行 交易时间 账户余额", 0, 1, context=context)
+        result = match_pdf_route(
+            "测试银行 交易时间 账户余额", 0, 1,
+            context=context,
+            rules=rules,
+        )
 
-            self.assertNotIn("parser", result)
-            self.assertEqual(result["reader_id"], "none")
-            self.assertEqual(result["decision"], "ambiguous")
-            self.assertEqual([c["fingerprint_id"] for c in result["candidates"]], ["md5:first_pdf", "md5:second_pdf"])
-        finally:
-            router.load_pdf_route_rules = original
+        self.assertNotIn("parser", result)
+        self.assertEqual(result["reader_id"], "none")
+        self.assertEqual(result["decision"], "ambiguous")
+        self.assertEqual([c["fingerprint_id"] for c in result["candidates"]], ["md5:first_pdf", "md5:second_pdf"])
 
     def test_specialized_pdf_route_exposes_identity_and_columns_evidence(self):
         text = (
@@ -1149,7 +1315,7 @@ class PdfRouterDecisionTests(unittest.TestCase):
         )
         context = {"lines": text.splitlines(), "date_patterns": ["yyyy-mm-dd"]}
 
-        result = router.route_pdf(text, 0, 1, context=context)
+        result = match_pdf_route(text, 0, 1, context=context)
 
         self.assertNotIn("parser", result)
         self.assertIn(result["fingerprint_id"], {'md5:ba0374ff76b34443a8c555c3f52f83dd'})
@@ -1166,7 +1332,7 @@ class PdfRouterDecisionTests(unittest.TestCase):
             "江西·农商银行 户 名 张华峰 账 号 6226822011500474554 起止日期"
         )
 
-        result = router.route_pdf(text, 0, 1)
+        result = match_pdf_route(text, 0, 1)
 
         self.assertNotIn("parser", result)
         self.assertEqual(result["decision"], "unmatched")
@@ -1180,7 +1346,7 @@ class PdfRouterDecisionTests(unittest.TestCase):
             "借/贷 借方发生额 贷方发生额 摘要 用途 余额"
         )
 
-        result = router.route_pdf(text, 1, 1)
+        result = match_pdf_route(text, 1, 1)
 
         self.assertNotIn("parser", result)
         self.assertIn(result["fingerprint_id"], {'md5:ad9958268d66435c0cba9f63bd3f8a34'})
@@ -1195,7 +1361,7 @@ class PdfRouterDecisionTests(unittest.TestCase):
             "交易时间 转出金额 转入金额 币种 余额 对方单位 对方账号 摘要 操作 详细信息"
         )
 
-        result = router.route_pdf(text, 1, 1)
+        result = match_pdf_route(text, 1, 1)
 
         self.assertNotIn("parser", result)
         self.assertIn(result["fingerprint_id"], {'md5:779ac95e49164978d2f63a808b850459'})
@@ -1210,7 +1376,7 @@ class PdfRouterDecisionTests(unittest.TestCase):
             "交易时间 收入(元) 支出(元) 余额(元) 对方账号 对方户名 摘要 交易用途"
         )
 
-        result = router.route_pdf(text, 1, 1)
+        result = match_pdf_route(text, 1, 1)
 
         self.assertNotIn("parser", result)
         self.assertIn(result["fingerprint_id"], {'md5:cdccd6123047eb2b26165e7e19d4e205'})
@@ -1226,7 +1392,7 @@ class PdfRouterDecisionTests(unittest.TestCase):
             "2025-08-30 89.00 660.55 支付宝 网上支付"
         )
 
-        result = router.route_pdf(text, 1, 1, context={"date_patterns": ["yyyy-mm-dd"]})
+        result = match_pdf_route(text, 1, 1, context={"date_patterns": ["yyyy-mm-dd"]})
 
         self.assertNotIn("parser", result)
         self.assertEqual(result["fingerprint_id"], "md5:e6e38346900050e3619ef4d86ec20fb1")
@@ -1261,7 +1427,7 @@ class PdfRouterDecisionTests(unittest.TestCase):
             "date_patterns": ["yyyy-mm-dd hh:mm:ss"],
         }
 
-        result = router.route_pdf(text, 1, 1, context=context)
+        result = match_pdf_route(text, 1, 1, context=context)
 
         self.assertNotIn("parser", result)
         self.assertEqual(result["fingerprint_id"], "md5:717bcba4db286d79f4050c5e736ab11e")
@@ -1282,7 +1448,7 @@ class PdfRouterDecisionTests(unittest.TestCase):
             "date_patterns": ["yyyy-mm-dd hh:mm:ss"],
         }
 
-        result = router.route_pdf(text, 1, 1, context=context)
+        result = match_pdf_route(text, 1, 1, context=context)
 
         self.assertNotIn("parser", result)
         self.assertEqual(result["fingerprint_id"], "md5:6a5112d8308bc6c15bc9e8da752c1bcf")
@@ -1297,7 +1463,7 @@ class PdfRouterDecisionTests(unittest.TestCase):
             "交易时间 本方账号 对方户名 对方账号 对方账户开户行 凭证号 借/贷 借方发生额 贷方发生额 摘要 用途 余额",
         ]
 
-        result = router.route_pdf("\n".join(lines), 1, 1, context={"lines": lines})
+        result = match_pdf_route("\n".join(lines), 1, 1, context={"lines": lines})
 
         self.assertNotIn("parser", result)
         self.assertIn(result["fingerprint_id"], {'md5:ad9958268d66435c0cba9f63bd3f8a34'})
@@ -1331,7 +1497,7 @@ class PdfRouterDecisionTests(unittest.TestCase):
             "date_patterns": ["yyyy-mm-dd hh:mm:ss"],
         }
 
-        result = router.route_pdf("\n".join(lines), 1, 1, context=context)
+        result = match_pdf_route("\n".join(lines), 1, 1, context=context)
 
         self.assertNotIn("parser", result)
         self.assertEqual(result["fingerprint_id"], "md5:faa41e63d794e9c93a71a882791fb90f")
@@ -1358,7 +1524,7 @@ class PdfRouterDecisionTests(unittest.TestCase):
             "上饶银行账户交易明细",
             "序号 交易时间 流水号 对方账号 对方户名 支出 收入 账户余额 摘要 附言",
         ]
-        corporate_result = router.route_pdf(
+        corporate_result = match_pdf_route(
             "\n".join(corporate_lines),
             1,
             1,
@@ -1380,7 +1546,7 @@ class PdfRouterDecisionTests(unittest.TestCase):
             "lines": text.splitlines(),
         }
 
-        result = router.route_pdf(text, 1, 1, context=context)
+        result = match_pdf_route(text, 1, 1, context=context)
 
         self.assertNotIn("parser", result)
         self.assertIn(result["fingerprint_id"], {'md5:12073bf82ed836a1dcba3d4bb8aa2047', 'md5:93b9d354b3ce0c48b27c87441bf73dd8'})
@@ -1399,7 +1565,7 @@ class PdfRouterDecisionTests(unittest.TestCase):
             "lines": text.splitlines(),
         }
 
-        result = router.route_pdf(text, 1, 1, context=context)
+        result = match_pdf_route(text, 1, 1, context=context)
 
         self.assertNotIn("parser", result)
         self.assertEqual(result["decision"], "matched")
@@ -1425,7 +1591,7 @@ class PdfRouterDecisionTests(unittest.TestCase):
             "lines": text.splitlines(),
         }
 
-        result = router.route_pdf(text, 1, 1, context=context)
+        result = match_pdf_route(text, 1, 1, context=context)
 
         self.assertNotIn("parser", result)
         self.assertIn(result["fingerprint_id"], {'md5:62e6d295a83d90bedc2c273c43fd29b6'})
@@ -1450,7 +1616,7 @@ class PdfRouterDecisionTests(unittest.TestCase):
             "lines": text.splitlines(),
         }
 
-        result = router.route_pdf(text, 1, 1, context=context)
+        result = match_pdf_route(text, 1, 1, context=context)
 
         self.assertNotIn("parser", result)
         self.assertEqual(result["decision"], "matched")
@@ -1473,6 +1639,42 @@ class PdfRouterDecisionTests(unittest.TestCase):
             },
         ])
 
+    def test_abc_compact_is_a_generic_reader_probe_candidate(self):
+        text = (
+            "账户明细 账户号:14-000000000000000 账户名称:某某有限公司 "
+            "币种:人民币 起止日期: 2026年02月01日 - 2026年08月19日 "
+            "交易时间 收入金额 支出金额 账户余额 对方账号 对方户名 对方开户行 摘要"
+        )
+        context = {
+            "metadata": {"Producer": "OpenPDF 1.3.32"},
+            "date_patterns": ["yyyy-mm-dd"],
+            "styles": [],
+            "lines": text.splitlines(),
+        }
+
+        result = router.collect_pdf_route_candidates(text, context=context)
+
+        self.assertEqual(result["decision"], "candidate_probe")
+        self.assertEqual(len(result["candidate_fingerprints"]), 1)
+        self.assertEqual(
+            result["candidate_fingerprints"][0]["reason"],
+            "fingerprint_mismatch",
+        )
+        probes = result["candidates"]
+        target = next(
+            probe
+            for probe in probes
+            if probe["fingerprint_id"] == "md5:9ed6b5da599ca9b97406e7dc137d1e9f"
+        )
+        self.assertEqual(target["reader_id"], "pdfplumber_line_table")
+        self.assertEqual(
+            target["reader_probe_headers"],
+            [
+                "交易时间", "收入金额", "支出金额", "账户余额",
+                "对方账号", "对方户名", "对方开户行", "摘要",
+            ],
+        )
+
     def test_icbc_corporate_account_statement_pdf_route(self):
         text = (
             "中国工商银行账户明细清单 账号：1512201409000016548 本方账号户名 本方账号开户行 时间范围 "
@@ -1485,7 +1687,7 @@ class PdfRouterDecisionTests(unittest.TestCase):
             "lines": text.splitlines(),
         }
 
-        result = router.route_pdf(text, 1, 1, context=context)
+        result = match_pdf_route(text, 1, 1, context=context)
 
         self.assertNotIn("parser", result)
         self.assertIn(result["fingerprint_id"], {'md5:84a33d2b19cac75ce0e72118080eb538'})
@@ -1505,7 +1707,7 @@ class PdfRouterDecisionTests(unittest.TestCase):
             "lines": text.splitlines(),
         }
 
-        result = router.route_pdf(text, 1, 1, context=context)
+        result = match_pdf_route(text, 1, 1, context=context)
 
         self.assertNotIn("parser", result)
         self.assertEqual(
@@ -1538,7 +1740,7 @@ class PdfRouterDecisionTests(unittest.TestCase):
             "lines": text.splitlines(),
         }
 
-        result = router.route_pdf(text, 1, 1, context=context)
+        result = match_pdf_route(text, 1, 1, context=context)
 
         self.assertNotIn("parser", result)
         self.assertEqual(result["fingerprint_id"], "")
@@ -1556,7 +1758,7 @@ class PdfRouterDecisionTests(unittest.TestCase):
             "lines": text.splitlines(),
         }
 
-        result = router.route_pdf(text, 1, 1, context=context)
+        result = match_pdf_route(text, 1, 1, context=context)
 
         self.assertNotIn("parser", result)
         self.assertIn(result["fingerprint_id"], {'md5:12073bf82ed836a1dcba3d4bb8aa2047', 'md5:93b9d354b3ce0c48b27c87441bf73dd8'})
@@ -1575,7 +1777,7 @@ class PdfRouterDecisionTests(unittest.TestCase):
             "lines": text.splitlines(),
         }
 
-        result = router.route_pdf(text, 1, 1, context=context)
+        result = match_pdf_route(text, 1, 1, context=context)
 
         self.assertEqual(result["decision"], "matched")
         self.assertEqual(result["fingerprint_id"], "md5:4e33a02760dd269b104ba310e8383799")
@@ -1596,7 +1798,7 @@ class PdfRouterDecisionTests(unittest.TestCase):
             "lines": text.splitlines(),
         }
 
-        result = router.route_pdf(text, 1, 1, context=context)
+        result = match_pdf_route(text, 1, 1, context=context)
 
         self.assertNotIn("parser", result)
         self.assertEqual(result["fingerprint_id"], "md5:0a45d881baf8861f2799735ca60e0652")
@@ -1616,7 +1818,7 @@ class PdfRouterDecisionTests(unittest.TestCase):
             "lines": text.splitlines(),
         }
 
-        result = router.route_pdf(text, 1, 1, context=context)
+        result = match_pdf_route(text, 1, 1, context=context)
 
         self.assertEqual(result["decision"], "matched")
         self.assertEqual(result["fingerprint_id"], "md5:a45eacad2710cb4976c2606901bc45c0")
@@ -1656,7 +1858,7 @@ class PdfRouterDecisionTests(unittest.TestCase):
             "lines": text.splitlines(),
         }
 
-        result = router.route_pdf(text, 1, 1, context=context)
+        result = match_pdf_route(text, 1, 1, context=context)
 
         self.assertEqual(result["decision"], "matched")
         self.assertEqual(result["fingerprint_id"], "md5:4d08f63283ef6a59a221231a6dd1c9d6")
@@ -1675,7 +1877,7 @@ class PdfRouterDecisionTests(unittest.TestCase):
             "序号 交易时间 流水号 对方账号 对方户名 支出 收入 账户余额 摘要 附言"
         )
 
-        result = router.route_pdf(text, 1, 1)
+        result = match_pdf_route(text, 1, 1)
 
         self.assertNotIn("parser", result)
         self.assertIn(result["fingerprint_id"], {'md5:49e1adc89b01128a16efbef11637143e'})
@@ -1692,7 +1894,7 @@ class PdfRouterDecisionTests(unittest.TestCase):
             "贷方金额（支） 余额 对方户名 对方账号 对方机构 备注"
         )
 
-        result = router.route_pdf(text, 1, 1)
+        result = match_pdf_route(text, 1, 1)
 
         self.assertNotIn("parser", result)
         self.assertIn(result["fingerprint_id"], {'md5:cccf7815c4118910b72612de7a9a8d0b'})
@@ -1708,7 +1910,7 @@ class PdfRouterDecisionTests(unittest.TestCase):
             "对方支付宝账号/银行卡号 收支余额 账户余额 备注"
         )
 
-        result = router.route_pdf(text, 1, 1)
+        result = match_pdf_route(text, 1, 1)
 
         self.assertEqual(result["decision"], "matched")
         self.assertEqual(

@@ -2,9 +2,7 @@
 # -*- coding: utf-8 -*-
 """流水线 QC 规则注册、检查点执行与结果持久化。"""
 
-import json
 import os
-import tempfile
 
 import pandas as pd
 
@@ -29,41 +27,6 @@ PASS_WITH_WARNINGS = "PASS_WITH_WARNINGS"
 
 def empty_results():
     return {"status": RUNNING, "files": {}, "customer": {}}
-
-
-def load_results(path):
-    if not os.path.isfile(path):
-        return empty_results()
-    with open(path, "r", encoding="utf-8") as f:
-        data = json.load(f)
-    if not isinstance(data, dict):
-        raise RuntimeError(f"QC 结果结构无效：{path}")
-    data.setdefault("status", RUNNING)
-    data.setdefault("files", {})
-    data.setdefault("customer", {})
-    return data
-
-
-def atomic_write_json(path, data):
-    """在目标目录原子替换 JSON，避免中断留下半个结果文件。"""
-    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-    fd, temp_path = tempfile.mkstemp(
-        prefix=f".{os.path.basename(path)}.",
-        suffix=".tmp",
-        dir=os.path.dirname(os.path.abspath(path)),
-    )
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False, indent=2)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(temp_path, path)
-    except Exception:
-        try:
-            os.unlink(temp_path)
-        except OSError:
-            pass
-        raise
 
 
 def check_file_openable(context):

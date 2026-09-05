@@ -5,7 +5,9 @@ from __future__ import annotations
 from dataclasses import dataclass, fields
 from typing import Any, Mapping
 
-CONTRACT_VERSION = 1
+from runtime.models.skill_result import CONTRACT_VERSION
+
+
 STAGE_ID = "stage_1_standardize"
 REPAIR = "repair"
 REPAIR_RESULT_TYPE = "REPAIR_RESULT"

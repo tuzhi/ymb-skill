@@ -695,23 +695,6 @@ class TagOptimizedTest(unittest.TestCase):
             ["正常", "正常", "被隐式冲正", "隐式冲正"],
         )
 
-    def test_load_integrated_dataframe_preserves_time_precision_before_conversion(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "客户__整合流水.csv"
-            pd.DataFrame({
-                "交易时间": ["2025-01-01", "2025-01-02 10:20", "2025-01-03 10:20:30"],
-                "收入金额": ["1", "2", "3"],
-                "支出金额": ["", "", ""],
-                "交易金额": ["1", "2", "3"],
-                "账户余额": ["1", "3", "6"],
-                "来源行号": ["1", "2", "3"],
-            }).to_csv(path, index=False)
-
-            frame = tag_module.load_integrated_dataframe(path)
-
-        self.assertEqual(frame["__time_precision"].tolist(), ["date", "minute", "second"])
-        self.assertTrue(pd.api.types.is_datetime64_any_dtype(frame["交易时间"].dtype))
-
     def test_technical_alipay_order_ids_do_not_match_order_keyword_rules(self):
         rules = pd.DataFrame([
             {
@@ -811,25 +794,6 @@ class TagOptimizedTest(unittest.TestCase):
             tagged["命中规则编号"], tagged["三级标签"], tagged["命中字段"],
         ))
         self.assertEqual(actual, expected)
-
-    def test_file_boundary_restores_stage3_types_and_preserves_account_text(self):
-        frame = pd.DataFrame([{
-            "交易唯一编号": "T1", "交易时间": "2026-01-01 10:00:00",
-            "本方账户": "00123456789012345678", "收入金额": "100.00", "支出金额": "",
-            "交易金额": "100.00", "账户余额": "100.00", "来源行号": "2026年1-3月!390",
-        }])
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "integrated.csv"
-            frame.to_csv(path, index=False, encoding="utf-8-sig")
-
-            restored = tag_module.load_integrated_dataframe(path)
-
-        self.assertEqual(restored.at[0, "本方账户"], "00123456789012345678")
-        self.assertEqual(restored.at[0, "来源行号"], "2026年1-3月!390")
-        self.assertTrue(pd.api.types.is_datetime64_any_dtype(restored["交易时间"].dtype))
-        for column in ("收入金额", "支出金额", "交易金额", "账户余额"):
-            self.assertTrue(pd.api.types.is_numeric_dtype(restored[column].dtype))
-
 
 if __name__ == "__main__":
     unittest.main()

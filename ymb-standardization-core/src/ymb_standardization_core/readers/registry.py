@@ -1,6 +1,7 @@
 """Reader 注册表。"""
 
 from dataclasses import dataclass
+from types import SimpleNamespace
 from typing import Any, Callable
 
 from .base import PdfReader, RawRows, ReaderOptions
@@ -18,6 +19,13 @@ class FunctionPdfReader:
 
     def read(self, pdf: Any, options: ReaderOptions) -> RawRows:
         return self.extractor(pdf, options)
+
+    def probe(self, pdf: Any, options: ReaderOptions) -> RawRows:
+        probe_pdf = SimpleNamespace(
+            pages=pdf.pages[:1],
+            metadata=getattr(pdf, "metadata", {}),
+        )
+        return list(self.extractor(probe_pdf, options) or [])[:21]
 
 
 class PdfReaderRegistry:

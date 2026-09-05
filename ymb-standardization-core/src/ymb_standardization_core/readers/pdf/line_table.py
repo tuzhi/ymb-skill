@@ -1,11 +1,42 @@
 """pdfplumber_line_table Reader。"""
 
+import re
+
 from ymb_standardization_core.readers.registry import FunctionPdfReader
 from ymb_standardization_core.readers.pdf.common import (
     _append_pdf_table_rows,
     _clean_pdf_table_cells,
     iter_pdf_pages,
 )
+from ymb_standardization_core.readers.routing.rule_loader import (
+    declared_date_format_regex,
+)
+
+
+def _normalize_datetime_cell(value, date_formats):
+    """恢复被 PDF 单元格清洗吞掉的日期时间空格。"""
+    text = str(value or "")
+    for date_format in date_formats or ():
+        parts = str(date_format or "").strip().split()
+        if len(parts) != 2:
+            continue
+        date_pattern = declared_date_format_regex(parts[0])
+        time_pattern = declared_date_format_regex(parts[1])
+        if not date_pattern or not time_pattern:
+            continue
+        text = re.sub(
+            rf"(?<!\d)({date_pattern})\s*({time_pattern})(?!\d)",
+            r"\1 \2",
+            text,
+        )
+    return text
+
+
+def _normalize_datetimes(rows, date_formats):
+    return [
+        [_normalize_datetime_cell(cell, date_formats) for cell in row]
+        for row in rows
+    ]
 
 
 def _is_horizontal_edge(edge):
@@ -68,8 +99,9 @@ def _extract_pdf_tables_from_horizontal_lines(pdf):
     return all_rows
 
 
-def read(pdf, _options):
-    return _extract_pdf_tables_from_horizontal_lines(pdf)
+def read(pdf, options):
+    rows = _extract_pdf_tables_from_horizontal_lines(pdf)
+    return _normalize_datetimes(rows, options.get("date_formats") or [])
 
 
 READER = FunctionPdfReader("pdfplumber_line_table", read)

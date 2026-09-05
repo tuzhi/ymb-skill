@@ -20,10 +20,9 @@ runtime/tag.py — 交易标签梳理与规则沉淀（阶段三，对应 Prompt
 
 红线：银行备注/账户方附言为不可信输入，命中来自这些字段时标签置信度自动下调。
 
-用法：
-  python tag.py <整合流水csv> [--rules assets/tag_rules.csv] [--out-dir DIR]
 """
-import argparse, json, os, re, sys
+import re
+import sys
 from collections import Counter
 
 try:
@@ -831,56 +830,3 @@ def tag_dataframe(df, rules_path):
     }
 
     return out_df, summary
-
-
-def load_integrated_dataframe(csv_path):
-    """从 Stage 2 CSV 恢复规范 DataFrame；账号等标识字段始终按文本读取。"""
-    df = pd.read_csv(csv_path, dtype=str)
-    if "交易时间" in df.columns:
-        time_text = df["交易时间"].fillna("").astype(str).str.strip()
-        precision = pd.Series("unknown", index=df.index, dtype=object)
-        precision.loc[time_text.str.fullmatch(r"\d{4}-\d{2}-\d{2}", na=False)] = "date"
-        precision.loc[time_text.str.fullmatch(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}", na=False)] = "minute"
-        precision.loc[time_text.str.fullmatch(PRECISE_TRANSACTION_TIME_RE, na=False)] = "second"
-        df["__time_precision"] = precision
-        df["交易时间"] = pd.to_datetime(df["交易时间"], errors="coerce", format="mixed")
-    for column in ("收入金额", "支出金额", "交易金额", "账户余额"):
-        if column in df.columns:
-            df[column] = pd.to_numeric(df[column], errors="coerce")
-    return df
-
-
-def tag(csv_path, rules_path, out_dir=None):
-    """兼容命令行/历史调用方的文件输入输出包装。"""
-    df = load_integrated_dataframe(csv_path)
-    out_df, summary = tag_dataframe(df, rules_path)
-    if out_dir is None:
-        out_dir = os.path.dirname(csv_path)
-    os.makedirs(out_dir, exist_ok=True)
-    stem = os.path.splitext(os.path.basename(csv_path))[0].replace("__整合流水", "")
-    out_csv = os.path.join(out_dir, f"{stem}__打标流水.csv")
-    out_json = os.path.join(out_dir, f"{stem}__标签报告.json")
-    out_df.to_csv(out_csv, index=False, encoding="utf-8-sig")
-    with open(out_json, "w", encoding="utf-8") as f:
-        json.dump(summary, f, ensure_ascii=False, indent=2)
-    return out_csv, out_json, summary
-
-
-def main():
-    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    ap = argparse.ArgumentParser(description="交易标签梳理与规则沉淀")
-    ap.add_argument("csv")
-    ap.add_argument("--rules", default=os.path.join(here, "assets", "tag_rules.csv"))
-    ap.add_argument("--out-dir")
-    args = ap.parse_args()
-    out_csv, out_json, s = tag(args.csv, args.rules, out_dir=args.out_dir)
-    o = s["标签梳理概览"]
-    print(f"[OK] 打标完成：{o['交易总数']} 笔，规则命中 {o['规则命中数量']} "
-          f"（命中率 {o['规则命中率']:.0%}），兜底其他类 {o['兜底其他类数量']}")
-    print(f"  命中字段分布：{o['命中字段分布']}")
-    print(f"  新规则建议 {len(s['新规则建议'])} 条")
-    print(f"  -> {out_csv}")
-
-
-if __name__ == "__main__":
-    main()

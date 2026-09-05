@@ -12,15 +12,11 @@ integrate.py — 单客户多流水文件整合与验证（阶段二，对应 Pr
 
 遵循附件约定：保留全部来源信息，低置信问题只进人工复核，不自动修正。
 
-用法：
-  python integrate.py <客户名> <standardized目录或多个csv> [--out-dir DIR]
-      [--self-accounts 账号1 账号2 ...]   # 已知本方账户清单（可选，辅助互转判断）
-
 输出：
   <客户名>__整合流水.csv     合并后的标准化明细（已排序、带账户分组）
   <客户名>__整合报告.json    Prompt 2 结构的整合与校验报告
 """
-import argparse, glob, hashlib, json, os, re, sys, unicodedata
+import glob, hashlib, json, os, re, sys, unicodedata
 from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict
 from datetime import timedelta
@@ -2125,19 +2121,6 @@ def integrate(
     return out_csv, out_json, report
 
 
-def integrate_context(context: IntegrationContext):
-    """按公开上下文执行阶段二整合。"""
-    if not isinstance(context, IntegrationContext):
-        raise TypeError("context must be IntegrationContext")
-    return integrate(
-        context.customer,
-        list(context.inputs),
-        out_dir=context.out_dir,
-        self_accounts=list(context.self_accounts),
-        file_routes=context.file_routes,
-    )
-
-
 def integrate_context_memory(context: IntegrationContext):
     """执行阶段二并直接返回内存 DataFrame 与整合报告。"""
     if not isinstance(context, IntegrationContext):
@@ -2151,31 +2134,3 @@ def integrate_context_memory(context: IntegrationContext):
         memory_inputs=context.memory_inputs,
         persist=False,
     )
-
-
-def main():
-    ap = argparse.ArgumentParser(description="单客户多流水整合与验证")
-    ap.add_argument("customer")
-    ap.add_argument("inputs", nargs="+", help="standardized 目录 或 多个 *__standardized.csv")
-    ap.add_argument("--out-dir")
-    ap.add_argument("--self-accounts", nargs="*", default=[])
-    args = ap.parse_args()
-    out_csv, out_json, report = integrate_context(IntegrationContext.create(
-        args.customer,
-        args.inputs,
-        out_dir=args.out_dir,
-        self_accounts=args.self_accounts,
-    ))
-    o = report["客户整合概览"]
-    print(f"[OK] {args.customer}: {o['整合文件数']} 文件 / {o['整合账户数']} 账户 / "
-          f"{o['整合交易数']} 笔（原始 {o['原始交易数']}，跨文件去重 {o['跨文件去重笔数']}）/ "
-          f"质量评分 {o['整体质量评分']}")
-    print(f"  期间 {o['交易期间']['开始日期']} ~ {o['交易期间']['结束日期']}")
-    print(f"  疑似重复 {len(report['疑似重复交易组'])} 组 / 互转候选 {len(report['自有账户互转组'])} 组 / "
-          f"人工复核 {len(report['人工复核事项'])} 项")
-    print(f"  -> {out_csv}")
-    print(f"  -> {out_json}")
-
-
-if __name__ == "__main__":
-    main()

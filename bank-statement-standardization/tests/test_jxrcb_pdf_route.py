@@ -19,16 +19,10 @@ if str(QA_DIR) not in sys.path:
 if str(CORE_PACKAGE) not in sys.path:
     sys.path.insert(0, str(CORE_PACKAGE))
 from _paths import TESTDATA_ROOT  # noqa: E402
+from _pdf_route_test_helper import match_pdf_route  # noqa: E402
 SPEC = importlib.util.spec_from_file_location("standardize", ROOT / "runtime" / "standardize.py")
 standardize = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(standardize)
-
-ROUTER_SPEC = importlib.util.spec_from_file_location(
-    "router",
-    CORE_PACKAGE / "ymb_standardization_core" / "readers" / "router.py")
-router = importlib.util.module_from_spec(ROUTER_SPEC)
-ROUTER_SPEC.loader.exec_module(router)
-
 
 class JiangxiRuralCommercialPdfRouteTests(unittest.TestCase):
     def test_matched_jxrcb_fingerprint_is_authoritative_for_standardized_bank(self):
@@ -45,11 +39,11 @@ class JiangxiRuralCommercialPdfRouteTests(unittest.TestCase):
         self.assertEqual({row["开户行"] for row in rows}, {"江西农商银行"})
 
     def test_abc_and_jxrcb_routes_are_separate(self):
-        abc = router.route_pdf(
+        abc = match_pdf_route(
             "中国农业银行账户活期交易明细清单 "
             "交易日期 交易时间 交易摘要 交易金额 本次余额 对手信息 日 志 号 交易渠道 交易附言",
             0, 1)
-        jxrcb = router.route_pdf(
+        jxrcb = match_pdf_route(
             "江西·农商银行交易流水 江西·农商银行 户 名 张华峰 账 号 6226822011500474554 起止日期 "
             "记账日期 交易金额(元) 交易后余额(元) 交易摘要 对方户名 对方账号 "
             "2025-01-01 1.00 2.00 2025-01-02 1.00 3.00 2025-01-03 1.00 4.00 "
@@ -69,7 +63,7 @@ class JiangxiRuralCommercialPdfRouteTests(unittest.TestCase):
             "2025-01-04 1.00 5.00 2025-01-05 1.00 6.00"
         )
 
-        result = router.route_pdf(text, 0, 1)
+        result = match_pdf_route(text, 0, 1)
 
         self.assertNotIn("parser", result)
         self.assertEqual(result["decision"], "unmatched")

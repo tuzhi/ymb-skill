@@ -15,13 +15,8 @@ portfolio_balance.py — 组合（虚拟账户）余额时间序列 + 余额校�
 
 约定：账户首笔交易前余额贡献按 0 计；余额断点只报告、不自动修正（与技能红线一致）。
 
-用法：
-  python portfolio_balance.py <整合流水csv> [--out-dir DIR]
-输出：
-  <stem>__组合日余额.csv     日期 × 各账户日末余额 + 合计余额（虚拟账户余额）
-  <stem>__余额校验.json      每账户余额连续性 + 组合连续性 + 期初/期末/峰谷 + 各客户组合余额
 """
-import argparse, json, os, sys
+import sys
 
 try:
     import pandas as pd
@@ -186,42 +181,3 @@ def analyze(raw):
             errors="ignore",
             inplace=True,
         )
-
-
-def run(csv_path, out_dir=None):
-    """兼容命令行/历史调用方的文件输入输出包装。"""
-    raw = pd.read_csv(csv_path, dtype=str)
-    daily, summary = analyze(raw)
-    if out_dir is None:
-        out_dir = os.path.dirname(csv_path)
-    os.makedirs(out_dir, exist_ok=True)
-    stem = os.path.splitext(os.path.basename(csv_path))[0]
-    daily_csv = os.path.join(out_dir, f"{stem}__组合日余额.csv")
-    sum_json = os.path.join(out_dir, f"{stem}__余额校验.json")
-    if not daily.empty:
-        outd = daily.copy()
-        outd["日期"] = pd.to_datetime(outd["日期"]).dt.strftime("%Y-%m-%d")
-        cols = ["日期"] + [c for c in outd.columns if c not in ("日期", "合计余额")] + ["合计余额"]
-        outd[cols].round(2).to_csv(daily_csv, index=False, encoding="utf-8-sig")
-    with open(sum_json, "w", encoding="utf-8") as f:
-        json.dump(summary, f, ensure_ascii=False, indent=2)
-    return daily_csv, sum_json, summary
-
-
-def main():
-    ap = argparse.ArgumentParser(description="组合（虚拟账户）余额时间序列与余额校验")
-    ap.add_argument("csv")
-    ap.add_argument("--out-dir")
-    args = ap.parse_args()
-    daily_csv, sum_json, s = run(args.csv, out_dir=args.out_dir)
-    v, bc = s["组合虚拟账户"], s["账户余额校验"]
-    print(f"[OK] 组合虚拟账户余额：{s['数据范围']['开始日期']}~{s['数据范围']['结束日期']}，{s['数据范围']['账户数']} 账户")
-    print(f"  期初合计 {v['期初合计余额']} -> 期末合计 {v['期末合计余额']}；峰值 {v['峰值合计余额']} 谷值 {v['谷值合计余额']}")
-    print(f"  账户余额校验：{bc['通过账户数']}/{bc['账户总数']} 通过，预警 {bc['预警账户数']}，断点合计 {bc['余额断点合计']}")
-    print(f"  组合连续性：{s['组合连续性校验']['结论']}")
-    print(f"  -> {daily_csv}")
-    print(f"  -> {sum_json}")
-
-
-if __name__ == "__main__":
-    main()

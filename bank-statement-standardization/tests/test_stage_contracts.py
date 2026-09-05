@@ -103,19 +103,25 @@ class StageContractsTest(unittest.TestCase):
             "yaml_match_status": "matched",
         })
 
-    def test_integration_context_delegates_to_existing_business_function(self):
+    def test_integration_context_delegates_to_in_memory_business_function(self):
         context = IntegrationContext.create(
             "客户",
             ["work"],
             out_dir="output",
             self_accounts=["6217"],
         )
-        expected = ("flow.csv", "report.json", {"客户整合概览": {}})
-        with patch.object(integrate, "integrate", return_value=expected) as legacy:
-            self.assertEqual(integrate.integrate_context(context), expected)
+        expected = (object(), {"客户整合概览": {}})
+        with patch.object(integrate, "integrate", return_value=expected) as business:
+            self.assertEqual(integrate.integrate_context_memory(context), expected)
 
-        legacy.assert_called_once_with(
-            "客户", ["work"], out_dir="output", self_accounts=["6217"], file_routes={}
+        business.assert_called_once_with(
+            "客户",
+            ["work"],
+            out_dir="output",
+            self_accounts=["6217"],
+            file_routes={},
+            memory_inputs=[],
+            persist=False,
         )
 
     def test_stage_result_remains_receipt_serializable(self):

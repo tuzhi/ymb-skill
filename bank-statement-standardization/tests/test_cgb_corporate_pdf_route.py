@@ -20,8 +20,8 @@ if str(CORE_PACKAGE) not in sys.path:
     sys.path.insert(0, str(CORE_PACKAGE))
 
 from _paths import DATA_ROOT  # noqa: E402
+from _pdf_route_test_helper import match_pdf_route  # noqa: E402
 from ymb_standardization_core.readers import input_router  # noqa: E402
-from ymb_standardization_core.readers import router  # noqa: E402
 
 
 SPEC = importlib.util.spec_from_file_location(
@@ -54,7 +54,7 @@ class CgbCorporatePdfRouteTests(unittest.TestCase):
         )
         context = {"metadata": {"Producer": "OpenPDF 1.3.30"}}
 
-        route = router.route_pdf(text, 0, 2, context=context)
+        route = match_pdf_route(text, 0, 2, context=context)
 
         self.assertEqual(route["decision"], "matched")
         self.assertEqual(route["fingerprint_id"], FINGERPRINT_ID)

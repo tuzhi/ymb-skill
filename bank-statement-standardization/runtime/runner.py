@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """Production entrypoint: audit, execute, validate, and package failures."""
-import csv
 import glob
 import hashlib
 import json
@@ -29,18 +28,16 @@ from runtime import result_store as RS
 from runtime import standardize as S
 from runtime import tag as T
 from runtime import validators as V
-from runtime.contracts import YAML_ROUTE_FIELDS, YAML_ROUTE_REQUIRED_FIELDS, yaml_route_summary
+from runtime.contracts import valid_yaml_route, yaml_route_summary
 from runtime.execution_plan import (
     RUN_ID_PATTERN,
     new_run_id,
 )
 from runtime.input_snapshot import (
     collect_input_files,
-    inventory,
     is_token_vault_secret_artifact,
     prepare_input_snapshot,
     sha256,
-    snapshot_input_folder,
 )
 from runtime.input_hints import consume_file_password_hints
 from runtime.models import IntegrationContext, PipelineExecutionResult, StageResult
@@ -228,19 +225,6 @@ def md5(path):
         for chunk in iter(lambda: f.read(1024 * 1024), b""):
             h.update(chunk)
     return h.hexdigest()
-
-
-def valid_yaml_route(route):
-    if (
-        not isinstance(route, dict)
-        or not set(YAML_ROUTE_REQUIRED_FIELDS).issubset(route)
-        or not set(route).issubset(YAML_ROUTE_FIELDS)
-    ):
-        return False
-    status = route.get("yaml_match_status")
-    if status not in {"matched", "unmatched", "ambiguous", "failed"}:
-        return False
-    return status != "matched" or bool(str(route.get("fingerprint_id") or "").strip())
 
 
 def failure_route_summary(route_info):
@@ -489,7 +473,6 @@ class PipelineRunner:
             else S.routing_rules_version()
         )
         self.write_pipeline_result()
-        self.write_pipeline_result()
 
     def initialize_pipeline_result(self):
         if not os.path.isfile(self.pipeline_result_template_path):
@@ -521,24 +504,18 @@ class PipelineRunner:
         self.write_pipeline_result()
 
     def sanitize_pipeline_result_template(self, data):
-        """创建新 Run 前清理模板中的运行时字段。"""
+        """只从资源模板读取阶段 ID 与名称，运行状态始终重新初始化。"""
         stages = data.get("stages") or {}
         if not isinstance(stages, dict):
             raise RuntimeError("pipeline result 模板缺少 stages")
         for stage_id, spec in stages.items():
-            spec.pop("script", None)
-            spec.pop("validator", None)
-            spec["status"] = ""
-            if stage_id == "stage_1_standardize":
-                spec.pop("ai_fallback_used", None)
-                spec.pop("ai_fallback_artifacts", None)
-                spec.pop("ai_fallback_refs", None)
-                spec.pop("ai_fallback_info", None)
-                spec.pop("route_artifact", None)
-                spec.pop("file_routes", None)
-            spec.pop("ai_fallback_dir", None)
-            spec.pop("started_at", None)
-            spec["duration_seconds"] = None
+            if not isinstance(spec, dict):
+                raise RuntimeError(f"pipeline result 阶段配置无效：{stage_id}")
+            stages[stage_id] = {
+                "name": str(spec.get("name") or ""),
+                "status": "",
+                "duration_seconds": None,
+            }
         return data
 
     def update_stage_status(self, stage_id, status, duration_seconds=None):
@@ -794,12 +771,6 @@ class PipelineRunner:
         self.write_qc_results(results)
         return Q.has_hard_failure(results, file_id=file_id)
 
-    def remove_file_qc(self, file_id):
-        results = self.load_qc_results()
-        results.get("files", {}).pop(file_id, None)
-        Q.update_status(results)
-        self.write_qc_results(results)
-
     def file_qc_failure_message(self, file_id):
         rules = self.load_qc_results().get("files", {}).get(file_id, {})
         messages = [
@@ -900,12 +871,6 @@ class PipelineRunner:
             self.input_relative_path(path)
         )
 
-    def latest_artifact(self, pattern):
-        hits = sorted(glob.glob(os.path.join(self.work_dir(), pattern)))
-        if not hits:
-            raise RuntimeError(f"缺少阶段输入产物：{pattern}")
-        return hits[-1]
-
     def upstream_manifest_path(self):
         return os.path.join(self.args.folder, "summary", "manifest.json")
 
@@ -963,49 +928,14 @@ class PipelineRunner:
             resolved.append((rel_text, path))
         return resolved
 
-    def count_csv_rows(self, path):
-        with open(path, "r", encoding="utf-8-sig", newline="") as f:
-            return sum(1 for _ in csv.DictReader(f))
-
-    def write_stage_1_routes(self, work, file_routes):
-        """旧调用兼容：把路由写入 pipeline_result.json，不再生成路由文件。"""
-        results = {"files": {}}
-        for csv_name, route in file_routes.items():
-            path = os.path.join(work, csv_name)
-            if not os.path.isfile(path):
-                raise RuntimeError(f"阶段一标准化 CSV 不存在：{path}")
-            file_id = f"md5:{md5(path)}"
-            results["files"][file_id] = {
-                "name": csv_name,
-                "status": DONE,
-                "output": normalize_relpath(os.path.relpath(path, self.run_dir)),
-                "route": dict(route),
-            }
-        self.write_stage_1_results(results)
-        return self.pipeline_result_path
-
     def load_stage_1_routes(self):
         results = self.load_stage_1_results()
-        if results["files"]:
-            routes = {}
-            for record in results["files"].values():
-                if record.get("status") != DONE:
-                    continue
-                output = self.resolve_result_output(self.run_dir, record.get("output"))
-                routes[os.path.basename(output)] = dict(record.get("route") or {})
-            return routes
-
-        # 兼容读取历史 run；新 run 不再写 route_artifact。
-        relpath = str(self.stages["stage_1_standardize"].get("route_artifact") or "").strip()
-        if not relpath:
-            return {}
-        run_dir = os.path.abspath(self.run_dir)
-        path = os.path.abspath(os.path.join(run_dir, relpath))
-        if os.path.commonpath([run_dir, path]) != run_dir:
-            raise RuntimeError(f"阶段一路由产物路径越界：{relpath}")
-        routes = read_json_if_exists(path, None)
-        if not isinstance(routes, dict):
-            raise RuntimeError(f"阶段一路由产物无效：{path}")
+        routes = {}
+        for record in results["files"].values():
+            if record.get("status") != DONE:
+                continue
+            output = self.resolve_result_output(self.run_dir, record.get("output"))
+            routes[os.path.basename(output)] = dict(record.get("route") or {})
         return routes
 
     def standardized_paths_from_results(self):
@@ -1540,7 +1470,6 @@ class PipelineRunner:
             if file_sleep_seconds and index < len(descriptors):
                 time.sleep(file_sleep_seconds)
 
-        self.write_pipeline_result()
         done_paths = self.standardized_paths_from_results()
         customer_hard_failed = self.run_customer_qc(
             Q.AFTER_STAGE_1,

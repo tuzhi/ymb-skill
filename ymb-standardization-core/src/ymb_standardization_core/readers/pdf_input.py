@@ -16,11 +16,17 @@ from ymb_standardization_core.readers.pdf.table import _extract_pdf_tables_defau
 from ymb_standardization_core.readers.routing.evidence import (
     enrich_pdf_table_routing_evidence,
 )
+from ymb_standardization_core.readers.routing.rule_loader import match_reader_probe
 
 
 def _extract_pdf_rows_by_reader(pdf, reader_id, route_info=None):
     reader = pdf_reader_registry().get(reader_id)
     return reader.read(pdf, route_info or {}) if reader is not None else []
+
+
+def _probe_pdf_rows_by_reader(pdf, reader_id, route_info=None):
+    reader = pdf_reader_registry().get(reader_id)
+    return reader.probe(pdf, route_info or {}) if reader is not None else []
 
 
 def _matches_zero_transaction(text, route_info):
@@ -74,16 +80,50 @@ def _extract_first_page_text(pdf):
 
 
 def _route_pdf_from_text(pdf, text, route_rules):
-    from ymb_standardization_core.readers.router import route_pdf
+    from ymb_standardization_core.readers.router import collect_pdf_route_candidates
 
     context = _pdf_context(pdf, text)
-    return route_pdf(
+    return collect_pdf_route_candidates(
         text,
-        0,
-        len(pdf.pages),
         context=context,
         rules=route_rules,
     )
+
+
+def _probe_route_candidates(pdf, text, route_info):
+    """逐个调用候选 Reader probe，并由候选 YAML 验证其少量输出。"""
+    from ymb_standardization_core.readers.router import decide_pdf_route
+
+    candidates = list((route_info or {}).get("candidates") or [])
+    if not candidates:
+        return route_info
+
+    matched = []
+    for candidate in candidates:
+        reader_pdf = _prepare_pdf_reader_view(pdf, candidate)
+        rows = _probe_pdf_rows_by_reader(
+            reader_pdf,
+            candidate.get("reader_id", ""),
+            candidate,
+        )
+        if not rows and _matches_zero_transaction(text, candidate):
+            matched.append({**candidate, "decision": "matched"})
+            continue
+        evidence = match_reader_probe(candidate, rows)
+        if not evidence:
+            continue
+        decision = (
+            "matched_incomplete"
+            if candidate.get("missing_required_columns")
+            else "matched"
+        )
+        matched.append({
+            **candidate,
+            **evidence,
+            "decision": decision,
+        })
+
+    return decide_pdf_route(route_info, matched)
 
 
 def _preamble_before_reader_header(text, headers):
@@ -191,9 +231,10 @@ def read_pdf_rows(path, open_password=None, route_rules=None):
         text = _extract_first_page_text(pdf)
         preamble = text
         route_info = _route_pdf_from_text(pdf, text, route_rules)
-        if route_info.get("decision") != "matched":
+        if not route_info.get("candidates"):
             text = extract_pdf_text(pdf)
             route_info = _route_pdf_from_text(pdf, text, route_rules)
+        route_info = _probe_route_candidates(pdf, text, route_info)
         reader_pdf = _prepare_pdf_reader_view(pdf, route_info)
         if reader_pdf is not pdf:
             text = _extract_first_page_text(reader_pdf)
@@ -229,7 +270,7 @@ def read_pdf_rows(path, open_password=None, route_rules=None):
             # 通用 PDF reader 的首屏文本可能包含整页交易数据。只保留表头之前的固定抬头，
             # 避免标准化层把交易行里的对手开户行误判成本方银行。
             preamble = _preamble_before_reader_header(preamble, table_rows[0])
-        if route_info.get("decision") == "unmatched":
+        if route_info.get("decision") == "unmatched" and not table_rows:
             table_rows = _extract_pdf_tables_default(reader_pdf)
             if table_rows:
                 route_info = {

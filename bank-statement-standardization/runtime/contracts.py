@@ -31,3 +31,17 @@ def yaml_route_summary(report):
         "account_type": str(image.get("account_type") or image.get("账户类型") or "未知").strip(),
         "yaml_match_status": decision,
     }
+
+
+def valid_yaml_route(route):
+    """校验 Stage 1 在 Pipeline 与 Validator 之间传递的最小路由事实。"""
+    if (
+        not isinstance(route, dict)
+        or not set(YAML_ROUTE_REQUIRED_FIELDS).issubset(route)
+        or not set(route).issubset(YAML_ROUTE_FIELDS)
+    ):
+        return False
+    status = route.get("yaml_match_status")
+    if status not in {"matched", "unmatched", "ambiguous", "failed"}:
+        return False
+    return status != "matched" or bool(str(route.get("fingerprint_id") or "").strip())

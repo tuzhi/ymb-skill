@@ -18,3 +18,7 @@ class PdfReader(Protocol):
 
     def read(self, pdf: Any, options: ReaderOptions) -> RawRows:
         ...
+
+    def probe(self, pdf: Any, options: ReaderOptions) -> RawRows:
+        """只读取首页至多二十条样例记录，供 Router 验证候选 YAML。"""
+        ...

@@ -8,6 +8,16 @@ from threading import RLock
 import yaml
 
 
+_DATE_FORMAT_TOKENS = {
+    "yyyy": r"\d{4}",
+    "yy": r"\d{2}",
+    "mm": r"\d{2}",
+    "dd": r"\d{2}",
+    "hh": r"\d{2}",
+    "ss": r"\d{2}",
+}
+
+
 @dataclass(frozen=True)
 class RouteRule:
     id: str
@@ -46,14 +56,14 @@ class RouteRule:
     require_monetary_value: bool = False
     has_fingerprint: bool = False
 
-    def base_match_text(self, text, context=None):
+    def base_match_text(self, text, context=None, require_columns=True):
         context = context or {}
         identity_hits = [marker for marker in self.identity_any if marker in text]
         if not identity_hits:
             return None
 
         required_hits = [marker for marker in self.column_markers if marker in text]
-        if len(required_hits) != len(self.column_markers):
+        if require_columns and len(required_hits) != len(self.column_markers):
             return None
 
         optional_hits = [marker for marker in self.optional_columns if marker in text]
@@ -131,6 +141,30 @@ class RouteRule:
             "suggested_fingerprint": suggest_fingerprint(context or {}, text or ""),
         }
 
+    def reader_probe_candidate_text(self, text, context=None):
+        """用 Reader 无法补充的证据筛选候选；表格证据留给 probe 验证。"""
+        base_hits = self.base_match_text(
+            text or "",
+            context=context,
+            require_columns=False,
+        )
+        if not base_hits or not self.has_fingerprint:
+            return None
+
+        context = context or {}
+        metadata_hits = _match_metadata(self.metadata_all, context)
+        if self.metadata_all and not metadata_hits:
+            return None
+        style_hits = _match_styles(self.style_all, context)
+        if self.style_all and len(style_hits) != len(self.style_all):
+            return None
+        return {
+            **base_hits,
+            "metadata_evidence": metadata_hits,
+            "style_evidence": style_hits,
+            "date_format_evidence": _match_date_formats(self.date_format_any, context),
+        }
+
 
 @dataclass(frozen=True)
 class PdfRouteRule(RouteRule):
@@ -139,6 +173,9 @@ class PdfRouteRule(RouteRule):
 
     def fingerprint_candidate(self, text, context=None):
         return self.fingerprint_candidate_text(text or "", context=context)
+
+    def reader_probe_candidate(self, text, context=None):
+        return self.reader_probe_candidate_text(text or "", context=context)
 
 
 @dataclass(frozen=True)
@@ -251,6 +288,92 @@ def _match_date_formats(patterns, context):
     found = set(context.get("date_patterns") or [])
     hits = [pattern for pattern in patterns if pattern in found]
     return hits
+
+
+def declared_date_format_regex(date_format):
+    """把 YAML 的日期格式声明编译为 Reader 单元格校验正则。"""
+    parts = re.split(
+        r"(yyyy|yy|mm|dd|hh|ss)",
+        str(date_format or "").strip().lower(),
+    )
+    if not any(part in _DATE_FORMAT_TOKENS for part in parts):
+        return ""
+    return "".join(
+        _DATE_FORMAT_TOKENS[part]
+        if part in _DATE_FORMAT_TOKENS
+        else (r"\s+" if part.isspace() else re.escape(part))
+        for part in parts
+    )
+
+
+def match_reader_date_formats(patterns, rows, row_limit=20):
+    """按 YAML 声明校验 Reader probe 的少量单元格，只返回格式证据。"""
+    cells = [
+        str(cell or "").strip()
+        for row in list(rows or [])[1:row_limit + 1]
+        for cell in row
+        if str(cell or "").strip()
+    ]
+    hits = []
+    for date_format in patterns or ():
+        declared = str(date_format or "").strip().lower()
+        reader_formats = [declared]
+        if " " in declared:
+            reader_formats.append(declared.split()[0])
+        if any(
+            pattern and any(
+                re.search(rf"(?<!\d){pattern}(?=$|\D|\d{{2}}:\d{{2}})", cell)
+                for cell in cells
+            )
+            for pattern in map(declared_date_format_regex, reader_formats)
+        ):
+            hits.append(str(date_format))
+    return hits
+
+
+def _normalize_reader_header(value):
+    text = (
+        str(value or "")
+        .replace("‑", "-")
+        .replace("行", "行")
+        .replace("易", "易")
+    )
+    return re.sub(r"\s+", "", text).strip()
+
+
+def match_reader_probe(route_info, rows):
+    """使用候选 YAML 的表头和日期声明验证该候选 Reader 的少量输出。"""
+    rows = list(rows or [])
+    if not rows:
+        return None
+
+    expected_headers = list(route_info.get("reader_probe_headers") or [])
+
+    def hits_for(row, expected):
+        actual = [_normalize_reader_header(value) for value in (row or [])]
+        return [
+            value
+            for value in expected
+            if any(_normalize_reader_header(value) in cell for cell in actual)
+        ]
+
+    header_hits = max(
+        (hits_for(row, expected_headers) for row in rows[:21]),
+        key=len,
+        default=[],
+    )
+    if expected_headers and not header_hits:
+        return None
+
+    declared_date_formats = list(route_info.get("date_formats") or [])
+    date_hits = match_reader_date_formats(declared_date_formats, rows)
+    if declared_date_formats and not date_hits:
+        return None
+
+    return {
+        "reader_header_evidence": header_hits,
+        "date_format_evidence": date_hits,
+    }
 
 
 def _float_or_none(value):
@@ -456,24 +579,15 @@ def apply_required_reader_header_gate(route_info, rows):
     if not required or (route_info or {}).get("decision") != "matched":
         return route_info
 
-    def normalize(value):
-        text = (
-            str(value or "")
-            .replace("‑", "-")
-            .replace("行", "行")
-            .replace("易", "易")
-        )
-        return re.sub(r"\s+", "", text).strip()
-
     actual = {
-        normalize(value)
+        _normalize_reader_header(value)
         for value in ((rows or [[]])[0] or [])
-        if normalize(value)
+        if _normalize_reader_header(value)
     }
     missing = [
         source
         for source in required
-        if normalize(source) not in actual
+        if _normalize_reader_header(source) not in actual
     ]
     if not missing:
         return {

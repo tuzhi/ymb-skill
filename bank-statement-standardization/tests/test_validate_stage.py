@@ -1,5 +1,4 @@
 import csv
-import json
 import sys
 import tempfile
 import unittest
@@ -114,29 +113,6 @@ class ValidateStageTests(unittest.TestCase):
                     stage_1_results=stage_1_results,
                     run_dir=str(root),
                 )
-
-    def test_portfolio_allows_missing_daily_csv_when_report_exists(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            work = Path(tmp)
-            (work / "客户__余额校验.json").write_text(
-                json.dumps({"数据范围": {"账户数": 0}}, ensure_ascii=False),
-                encoding="utf-8",
-            )
-
-            result = validate_stage.validate_portfolio(str(work))
-
-        self.assertEqual(result["portfolio_days"], 0)
-
-    def test_portfolio_requires_daily_csv_when_report_has_balance_accounts(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            work = Path(tmp)
-            (work / "客户__余额校验.json").write_text(
-                json.dumps({"数据范围": {"账户数": 1}}, ensure_ascii=False),
-                encoding="utf-8",
-            )
-
-            with self.assertRaisesRegex(validate_stage.ValidationError, "缺少组合日余额 CSV"):
-                validate_stage.validate_portfolio(str(work))
 
     def test_final_allows_workbook_without_optional_daily_balance_sheet(self):
         with tempfile.TemporaryDirectory() as tmp:
