@@ -1,6 +1,7 @@
 """pdfplumber_coordinate_table Reader。"""
 
 import re
+from statistics import median
 
 from ymb_standardization_core.readers.registry import FunctionPdfReader
 from ymb_standardization_core.readers.pdf.common import (
@@ -28,29 +29,89 @@ def _coordinate_header_match(group, candidate_header):
         chunk = sorted_group[index:index + len(tokens)]
         if [str(word.get("text") or "").strip() for word in chunk] != tokens:
             continue
+        anchor = chunk[0]
+        anchor_top = float(anchor.get("top", 0))
+        anchor_bottom = float(anchor.get("bottom", anchor_top))
         return {
             "x0": float(chunk[0].get("x0", 0)),
             "x1": float(chunk[-1].get("x1", chunk[-1].get("x0", 0))),
+            # 只用表头首个文本单元作为纵向锚点，避免长表头内部字体或
+            # 字符框差异放大同一视觉行的坐标抖动。
+            "anchor_top": anchor_top,
+            "anchor_center": (anchor_top + anchor_bottom) / 2,
+            "anchor_height": max(
+                anchor_bottom - anchor_top,
+                float(anchor.get("height", anchor.get("size", 0)) or 0),
+            ),
         }
     return None
 
 
+def _adaptive_header_y_tolerance(matches):
+    """按候选表头首锚点估算同一视觉行的纵坐标容差。"""
+    if not matches:
+        return 0.4
+    centers = [float(match.get("anchor_center", 0)) for match in matches]
+    heights = [
+        float(match.get("anchor_height", 0))
+        for match in matches
+        if float(match.get("anchor_height", 0)) > 0
+    ]
+    center = median(centers)
+    mad = median(abs(value - center) for value in centers)
+    height = median(heights) if heights else 0
+    return min(1.5, max(0.4, 3 * mad, 0.12 * height))
+
+
+def _cluster_header_matches(matches, max_span=1.5):
+    """按首锚点中心聚类；限制整组跨度，避免相邻行链式合并。"""
+    clusters = []
+    for item in sorted(matches, key=lambda value: value[2]["anchor_center"]):
+        center = float(item[2]["anchor_center"])
+        if not clusters or center - clusters[-1][0][2]["anchor_center"] > max_span:
+            clusters.append([item])
+        else:
+            clusters[-1].append(item)
+    return clusters
+
+
 def _coordinate_header(words, candidate_headers):
     candidate_headers = [str(header).strip() for header in candidate_headers if str(header).strip()]
-    best = None
+    matches = []
     for top, group in _group_words_by_top(words).items():
-        by_text = {}
         for header in candidate_headers:
             match = _coordinate_header_match(group, header)
             if match:
-                by_text[header] = match
+                matches.append((top, header, match))
+    if not matches:
+        return None, None, None, None
+
+    best_cluster = None
+    for cluster in _cluster_header_matches(matches):
+        tolerance = _adaptive_header_y_tolerance([item[2] for item in cluster])
+        center = median(item[2]["anchor_center"] for item in cluster)
+        eligible = [
+            item for item in cluster
+            if abs(float(item[2]["anchor_center"]) - center) <= tolerance
+        ]
+        by_text = {}
+        for _top, header, match in sorted(
+            eligible,
+            key=lambda item: abs(float(item[2]["anchor_center"]) - center),
+        ):
+            by_text.setdefault(header, match)
         if len(by_text) < 3:
             continue
-        if best is None or len(by_text) > len(best[1]):
-            best = (top, by_text)
-    if not best:
+        header_top = median(
+            float(item[2]["anchor_top"])
+            for item in eligible
+        )
+        candidate = (header_top, by_text)
+        if best_cluster is None or len(by_text) > len(best_cluster[1]):
+            best_cluster = candidate
+    if not best_cluster:
         return None, None, None, None
-    top, by_text = best
+    top, by_text = best_cluster
     headers = [header for header in candidate_headers if header in by_text]
     starts = [float(by_text[header].get("x0", 0)) for header in headers]
     if starts != sorted(starts):

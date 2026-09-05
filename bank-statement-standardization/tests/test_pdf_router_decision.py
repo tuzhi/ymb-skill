@@ -407,6 +407,84 @@ class PdfRouterDecisionTests(unittest.TestCase):
             "华炬(浦江)金属制品有限公司",
         )
 
+    def test_coordinate_header_adapts_to_sub_point_anchor_drift(self):
+        headers = [
+            "交易日期", "收入金额", "支出金额", "余额",
+            "对方户名", "对方账号", "交易摘要",
+        ]
+        tops = [
+            117.7714, 118.3520, 117.6397, 117.6386,
+            118.2205, 118.2503, 117.6435,
+        ]
+        words = [
+            {
+                "text": header,
+                "x0": index * 70.0,
+                "x1": index * 70.0 + 40.0,
+                "top": top,
+                "bottom": top + 7.5146,
+            }
+            for index, (header, top) in enumerate(zip(headers, tops))
+        ]
+
+        _top, actual_headers, starts, _spans = coordinate_table._coordinate_header(
+            words,
+            headers,
+        )
+
+        self.assertEqual(actual_headers, headers)
+        self.assertEqual(starts, [index * 70.0 for index in range(7)])
+
+    def test_coordinate_header_tolerance_uses_first_anchor_height_and_mad(self):
+        matches = [
+            {
+                "anchor_center": center,
+                "anchor_height": 7.5146,
+            }
+            for center in [
+                121.5287, 122.1093, 121.3969, 121.3959,
+                121.9778, 122.0076, 121.4008,
+            ]
+        ]
+
+        tolerance = coordinate_table._adaptive_header_y_tolerance(matches)
+
+        self.assertAlmostEqual(tolerance, 0.901752, places=6)
+
+    def test_coordinate_header_tolerance_is_capped_at_one_point_five(self):
+        matches = [
+            {"anchor_center": center, "anchor_height": 20.0}
+            for center in [100.0, 100.5, 101.4]
+        ]
+
+        self.assertEqual(
+            coordinate_table._adaptive_header_y_tolerance(matches),
+            1.5,
+        )
+
+    def test_coordinate_header_does_not_merge_real_multiline_headers(self):
+        headers = [
+            "交易日期", "收入金额", "支出金额",
+            "余额", "对方户名", "对方账号",
+        ]
+        words = [
+            {
+                "text": header,
+                "x0": index * 70.0,
+                "x1": index * 70.0 + 40.0,
+                "top": 100.0 if index < 3 else 108.0,
+                "bottom": 107.5 if index < 3 else 115.5,
+            }
+            for index, header in enumerate(headers)
+        ]
+
+        _top, actual_headers, _starts, _spans = coordinate_table._coordinate_header(
+            words,
+            headers,
+        )
+
+        self.assertEqual(actual_headers, headers[:3])
+
     def test_coordinate_repeated_header_ends_at_configured_marker_before_first_anchor(self):
         words = [
             {"text": "记账日期", "top": 43.6, "bottom": 53.4},

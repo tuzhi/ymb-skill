@@ -289,6 +289,59 @@
       - 重要提示
       drop_words_below_page_bottom: 45
   reader_id: pdfplumber_coordinate_table
+- id: md5:b5ad819576751b0d960f59d297cc19ee
+  file_type: pdf
+  bank: 浙江民泰商业银行
+  account_type: 个人
+  fingerprint:
+    metadata:
+      all:
+        Producer: iText® 5.2.1 ©2000-2012 1T3XT BVBA; modified using iText® 5.5.0 ©2000-2013 iText Group NV (AGPL-version)
+    identity:
+      any:
+      - 个人账务明细
+    preamble_extractors:
+    - field: 本方账户
+      pattern: '账/卡号[:：]\s*([0-9*]+)'
+    - field: 本方名称
+      pattern: '户名[:：]\s*([^\s]+)'
+    date_format:
+      any:
+      - yyyymmdd
+    columns:
+      required:
+        交易日期:
+          field: 交易日期
+          match: reader_header
+        收入金额:
+          field: 收入金额
+          match: reader_header
+        支出金额:
+          field: 支出金额
+          match: reader_header
+        余额:
+          field: 账户余额
+          match: reader_header
+        对方户名:
+          field: 对手名称
+          match: reader_header
+        对方账号:
+          field: 对手账户
+          match: reader_header
+        交易摘要:
+          field: 银行备注
+          match: reader_header
+    row_anchor:
+      column: 交易日期
+      pattern: ^20\d{6}$
+  reader_options:
+    source_order: descending
+    word_filters:
+      stop_line_contains_any:
+      - 交易网点
+      - 交易柜员
+      - 打印时间
+  reader_id: pdfplumber_coordinate_table
 - id: md5:ad9958268d66435c0cba9f63bd3f8a34
   file_type: pdf
   bank: 中国工商银行
