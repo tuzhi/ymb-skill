@@ -15,7 +15,7 @@ from ymb_standardization_core.transforms import repeated_header_bottom
 def _group_words_by_top(words):
     groups = {}
     for word in words:
-        top = round(float(word.get("top", 0)), 1)
+        top = float(word.get("top", 0))
         groups.setdefault(top, []).append(word)
     return groups
 
@@ -49,26 +49,24 @@ def _coordinate_header_match(group, candidate_header):
 
 def _adaptive_header_y_tolerance(matches):
     """按候选表头首锚点估算同一视觉行的纵坐标容差。"""
-    if not matches:
-        return 0.4
-    centers = [float(match.get("anchor_center", 0)) for match in matches]
     heights = [
         float(match.get("anchor_height", 0))
         for match in matches
         if float(match.get("anchor_height", 0)) > 0
     ]
-    center = median(centers)
-    mad = median(abs(value - center) for value in centers)
     height = median(heights) if heights else 0
-    return min(1.5, max(0.4, 3 * mad, 0.12 * height))
+    return 0.10 * height
 
 
-def _cluster_header_matches(matches, max_span=1.5):
+def _cluster_header_matches(matches):
     """按首锚点中心聚类；限制整组跨度，避免相邻行链式合并。"""
     clusters = []
     for item in sorted(matches, key=lambda value: value[2]["anchor_center"]):
         center = float(item[2]["anchor_center"])
-        if not clusters or center - clusters[-1][0][2]["anchor_center"] > max_span:
+        tolerance = _adaptive_header_y_tolerance(
+            [entry[2] for entry in clusters[-1]] + [item[2]]
+        ) if clusters else 0
+        if not clusters or center - clusters[-1][0][2]["anchor_center"] > tolerance:
             clusters.append([item])
         else:
             clusters[-1].append(item)
@@ -102,7 +100,8 @@ def _coordinate_header(words, candidate_headers):
             by_text.setdefault(header, match)
         if len(by_text) < 3:
             continue
-        header_top = median(
+        # 抬头必须截止于整组表头最上沿，不能用中位数留下同组偏高文字。
+        header_top = min(
             float(item[2]["anchor_top"])
             for item in eligible
         )

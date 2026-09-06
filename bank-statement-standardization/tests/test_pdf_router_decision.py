@@ -435,7 +435,7 @@ class PdfRouterDecisionTests(unittest.TestCase):
         self.assertEqual(actual_headers, headers)
         self.assertEqual(starts, [index * 70.0 for index in range(7)])
 
-    def test_coordinate_header_tolerance_uses_first_anchor_height_and_mad(self):
+    def test_coordinate_header_tolerance_is_ten_percent_of_anchor_height(self):
         matches = [
             {
                 "anchor_center": center,
@@ -449,9 +449,9 @@ class PdfRouterDecisionTests(unittest.TestCase):
 
         tolerance = coordinate_table._adaptive_header_y_tolerance(matches)
 
-        self.assertAlmostEqual(tolerance, 0.901752, places=6)
+        self.assertAlmostEqual(tolerance, 0.75146, places=6)
 
-    def test_coordinate_header_tolerance_is_capped_at_one_point_five(self):
+    def test_coordinate_header_tolerance_scales_with_font_height(self):
         matches = [
             {"anchor_center": center, "anchor_height": 20.0}
             for center in [100.0, 100.5, 101.4]
@@ -459,8 +459,43 @@ class PdfRouterDecisionTests(unittest.TestCase):
 
         self.assertEqual(
             coordinate_table._adaptive_header_y_tolerance(matches),
-            1.5,
+            2.0,
         )
+
+    def test_coordinate_groups_preserve_unrounded_top(self):
+        words = [{"top": 158.12}, {"top": 158.14}]
+        self.assertEqual(list(coordinate_table._group_words_by_top(words)), [158.12, 158.14])
+
+    def test_coordinate_header_drift_does_not_chain_merge(self):
+        matches = [
+            (center, str(index), {"anchor_center": center, "anchor_height": 10.0})
+            for index, center in enumerate([100.0, 100.8, 101.6])
+        ]
+        self.assertEqual(
+            [len(cluster) for cluster in coordinate_table._cluster_header_matches(matches)],
+            [2, 1],
+        )
+
+    def test_coordinate_preamble_excludes_entire_header_band(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        headers = ["收/支", "交易对方", "商品说明"]
+        words = [{"text": "交易类型：", "top": 145.0, "x0": 0}]
+        words += [
+            {"text": text, "top": top, "bottom": top + 10, "x0": i * 50, "x1": i * 50 + 30}
+            for i, (text, top) in enumerate(zip(headers, [158.12, 158.5, 158.9]))
+        ]
+        top, actual, _, _ = coordinate_table._coordinate_header(words, headers)
+        self.assertEqual(top, 158.12)
+        self.assertEqual(actual, headers)
+        page = SimpleNamespace(width=500)
+        with patch.object(coordinate_table, "_coordinate_page_words", return_value=words), patch.object(
+            coordinate_table, "close_pdf_page"
+        ):
+            self.assertEqual(coordinate_table._coordinate_metadata_preamble(
+                SimpleNamespace(pages=[page]), {"reader_header_candidates": headers}
+            ), "")
 
     def test_coordinate_header_does_not_merge_real_multiline_headers(self):
         headers = [
@@ -1857,12 +1892,9 @@ class PdfRouterDecisionTests(unittest.TestCase):
 
         result = match_pdf_route(text, 1, 1, context=context)
 
-        self.assertEqual(result["decision"], "matched")
-        self.assertEqual(result["fingerprint_id"], "md5:4e33a02760dd269b104ba310e8383799")
-        self.assertEqual(result["reader_id"], "pdfplumber_table")
-        self.assertEqual(result["bank"], "中国工商银行")
-        self.assertEqual(result["account_type"], "个人")
-        self.assertEqual(result["drop_chars"], [{"rotated": True}])
+        # 无对手列基础模板已撤下，不再承诺该格式可由生产 YAML 识别。
+        self.assertEqual(result["decision"], "unmatched")
+        self.assertEqual(result["fingerprint_id"], "")
 
     def test_industrial_bank_transaction_detail_pdf_route(self):
         text = (

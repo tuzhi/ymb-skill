@@ -331,32 +331,6 @@ class StandardizeReportMetadataTest(unittest.TestCase):
             self.assertEqual(image["series_family"], "nanjing_transaction_detail_biff_v1")
             self.assertEqual(image["transaction_time_precision"], precision)
 
-    def test_icbc_openpdf_without_counterparty_columns_filters_rotated_watermark(self):
-        pdf = (
-            REPO_ROOT
-            / "bank-statement-standardization"
-            / "testdata"
-            / "江西赣驰"
-            / "夏侯军刚流水161827.pdf"
-        )
-        if not pdf.exists():
-            self.skipTest("本地未提供江西赣驰工行无对手列 PDF 样本")
-
-        with tempfile.TemporaryDirectory() as tmp:
-            csv_path, _json_path, report = standardize.standardize(str(pdf), out_dir=tmp)
-            with open(csv_path, encoding="utf-8-sig", newline="") as f:
-                rows = list(csv.DictReader(f))
-
-        self.assertEqual(len(rows), 2500)
-        self.assertEqual(report["文件画像"]["fingerprint_id"], "md5:4e33a02760dd269b104ba310e8383799")
-        self.assertEqual({row["本方名称"] for row in rows}, {"夏侯军刚"})
-        self.assertEqual({row["本方账户"] for row in rows}, {"6222081505000091789"})
-        self.assertEqual({row["开户行"] for row in rows}, {"中国工商银行"})
-        self.assertTrue(all(row["交易时间"].startswith("20") for row in rows))
-        self.assertTrue(all(row["交易金额"] for row in rows))
-        self.assertEqual({row["对手名称"] for row in rows}, {""})
-        self.assertEqual({row["对手账户"] for row in rows}, {""})
-
     def test_rural_account_detail_xls_combines_same_layout_sheets(self):
         samples = [
             ("江西赣驰2025年流水(1).xls", 936, "江西赣驰10-12月流水!"),
