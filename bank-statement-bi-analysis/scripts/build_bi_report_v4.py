@@ -37,8 +37,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 PACKAGE_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if PACKAGE_ROOT not in sys.path:
     sys.path.insert(0, PACKAGE_ROOT)
-from bank_statement_bi_analysis.chart_renderers import render_excel_charts
-from bank_statement_bi_analysis.chart_spec import build_chart_bundle
+from chart_renderers import render_excel_charts
+from chart_spec import build_chart_bundle
 from build_bi_report_v3 import (pick_input, load, prep, spec_augment, daily_balance, nature,
                                 norm_cp, analyze, THRESHOLDS, FIN_KW, JUD_KW, SPEC_KW,
                                 PENDING, NEW_LOAN)

@@ -9,7 +9,7 @@ from typing import Any
 from openpyxl.chart import BarChart, LineChart, PieChart, Reference  # type: ignore[import-untyped]
 from openpyxl.utils import get_column_letter  # type: ignore[import-untyped]
 
-from .models import ChartBundle, ChartSpec
+from models import ChartBundle, ChartSpec
 
 
 _COLORS = {

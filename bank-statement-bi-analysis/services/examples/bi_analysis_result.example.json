@@ -1,0 +1,590 @@
+{
+  "bi_run_id": "bi-demo-001",
+  "statement_run_id": "statement-demo-001",
+  "status": "DONE",
+  "artifacts": {
+    "bi_report_path": "/workspace/demo/bi_output/示例企业***_经营流水BI报告.xlsx"
+  },
+  "ai_analysis_summary": {
+    "effective_inflow": 405000.0,
+    "effective_outflow": 300000.0,
+    "annual_sales_median": 1620000.0,
+    "attention_counterparty_count": 0,
+    "night_sensitive_expense_count": 0,
+    "data_quality_score": 88.0,
+    "data_quality_grade": "良好"
+  },
+  "chart_data": {
+    "schema_version": "1.0",
+    "strategy_version": "BANKFLOW-BI-V4.0",
+    "echarts_version": "5",
+    "source_statement_run_id": "statement-demo-001",
+    "currency": "人民币",
+    "charts": [
+      {
+        "chart_id": "monthly_cash_flow",
+        "title": "月度流入/流出与净流入",
+        "unit": "元",
+        "metadata": {},
+        "option": {
+          "title": {
+            "text": "月度流入/流出与净流入"
+          },
+          "tooltip": {
+            "trigger": "axis"
+          },
+          "legend": {
+            "data": [
+              "流入金额",
+              "流出金额",
+              "净流入"
+            ]
+          },
+          "xAxis": {
+            "type": "category",
+            "data": [
+              "2026-06",
+              "2026-07",
+              "2026-08"
+            ]
+          },
+          "yAxis": {
+            "type": "value",
+            "name": "元"
+          },
+          "series": [
+            {
+              "name": "流入金额",
+              "type": "bar",
+              "data": [
+                120000.0,
+                150000.0,
+                135000.0
+              ],
+              "itemStyle": {
+                "color": "5B9BD5"
+              }
+            },
+            {
+              "name": "流出金额",
+              "type": "bar",
+              "data": [
+                90000.0,
+                100000.0,
+                110000.0
+              ],
+              "itemStyle": {
+                "color": "ED7D31"
+              }
+            },
+            {
+              "name": "净流入",
+              "type": "line",
+              "data": [
+                30000.0,
+                50000.0,
+                25000.0
+              ],
+              "itemStyle": {
+                "color": "70AD47"
+              },
+              "smooth": false
+            }
+          ]
+        }
+      },
+      {
+        "chart_id": "monthly_balance",
+        "title": "余额波动（月末/月均/月最低）",
+        "unit": "元",
+        "metadata": {},
+        "option": {
+          "title": {
+            "text": "余额波动（月末/月均/月最低）"
+          },
+          "tooltip": {
+            "trigger": "axis"
+          },
+          "legend": {
+            "data": [
+              "月末余额",
+              "月均余额",
+              "月最低余额"
+            ]
+          },
+          "xAxis": {
+            "type": "category",
+            "data": [
+              "2026-06",
+              "2026-07",
+              "2026-08"
+            ]
+          },
+          "yAxis": {
+            "type": "value",
+            "name": "元"
+          },
+          "series": [
+            {
+              "name": "月末余额",
+              "type": "line",
+              "data": [
+                130000.0,
+                180000.0,
+                205000.0
+              ],
+              "itemStyle": {
+                "color": "5B9BD5"
+              },
+              "smooth": false
+            },
+            {
+              "name": "月均余额",
+              "type": "line",
+              "data": [
+                115000.0,
+                155000.0,
+                192500.0
+              ],
+              "itemStyle": {
+                "color": "5B9BD5"
+              },
+              "smooth": false
+            },
+            {
+              "name": "月最低余额",
+              "type": "line",
+              "data": [
+                100000.0,
+                130000.0,
+                180000.0
+              ],
+              "itemStyle": {
+                "color": "5B9BD5"
+              },
+              "smooth": false
+            }
+          ]
+        }
+      },
+      {
+        "chart_id": "monthly_inflow_composition",
+        "title": "经营 vs 融资 vs 往来款月度流入",
+        "unit": "元",
+        "metadata": {},
+        "option": {
+          "title": {
+            "text": "经营 vs 融资 vs 往来款月度流入"
+          },
+          "tooltip": {
+            "trigger": "axis"
+          },
+          "legend": {
+            "data": [
+              "经营流入(剔往来)",
+              "融资流入(修正)",
+              "往来款流入"
+            ]
+          },
+          "xAxis": {
+            "type": "category",
+            "data": [
+              "2026-06",
+              "2026-07",
+              "2026-08"
+            ]
+          },
+          "yAxis": {
+            "type": "value",
+            "name": "元"
+          },
+          "series": [
+            {
+              "name": "经营流入(剔往来)",
+              "type": "line",
+              "data": [
+                120000.0,
+                150000.0,
+                135000.0
+              ],
+              "itemStyle": {
+                "color": "5B9BD5"
+              },
+              "smooth": false
+            },
+            {
+              "name": "融资流入(修正)",
+              "type": "line",
+              "data": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "itemStyle": {
+                "color": "FFC000"
+              },
+              "smooth": false
+            },
+            {
+              "name": "往来款流入",
+              "type": "line",
+              "data": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "itemStyle": {
+                "color": "A5A5A5"
+              },
+              "smooth": false
+            }
+          ]
+        }
+      },
+      {
+        "chart_id": "monthly_loan_trend",
+        "title": "借贷趋势（借贷流入/偿还借贷/净额）",
+        "unit": "元",
+        "metadata": {},
+        "option": {
+          "title": {
+            "text": "借贷趋势（借贷流入/偿还借贷/净额）"
+          },
+          "tooltip": {
+            "trigger": "axis"
+          },
+          "legend": {
+            "data": [
+              "借贷流入",
+              "偿还借贷",
+              "借贷净额"
+            ]
+          },
+          "xAxis": {
+            "type": "category",
+            "data": [
+              "2026-06",
+              "2026-07",
+              "2026-08"
+            ]
+          },
+          "yAxis": {
+            "type": "value",
+            "name": "元"
+          },
+          "series": [
+            {
+              "name": "借贷流入",
+              "type": "bar",
+              "data": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "itemStyle": {
+                "color": "5B9BD5"
+              }
+            },
+            {
+              "name": "偿还借贷",
+              "type": "bar",
+              "data": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "itemStyle": {
+                "color": "ED7D31"
+              }
+            },
+            {
+              "name": "借贷净额",
+              "type": "line",
+              "data": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "itemStyle": {
+                "color": "70AD47"
+              },
+              "smooth": false
+            }
+          ]
+        }
+      },
+      {
+        "chart_id": "external_income_structure",
+        "title": "收入用途结构（对外）",
+        "unit": "元",
+        "metadata": {},
+        "option": {
+          "title": {
+            "text": "收入用途结构（对外）"
+          },
+          "tooltip": {
+            "trigger": "item"
+          },
+          "legend": {
+            "type": "scroll",
+            "orient": "vertical",
+            "right": 0
+          },
+          "series": [
+            {
+              "name": "收入用途结构（对外）",
+              "type": "pie",
+              "radius": [
+                "35%",
+                "65%"
+              ],
+              "data": [
+                {
+                  "name": "主营业务",
+                  "value": 405000.0
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "chart_id": "external_expense_structure",
+        "title": "支出用途结构（对外）",
+        "unit": "元",
+        "metadata": {},
+        "option": {
+          "title": {
+            "text": "支出用途结构（对外）"
+          },
+          "tooltip": {
+            "trigger": "item"
+          },
+          "legend": {
+            "type": "scroll",
+            "orient": "vertical",
+            "right": 0
+          },
+          "series": [
+            {
+              "name": "支出用途结构（对外）",
+              "type": "pie",
+              "radius": [
+                "35%",
+                "65%"
+              ],
+              "data": [
+                {
+                  "name": "采购",
+                  "value": 300000.0
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "chart_id": "top_inflow_counterparties",
+        "title": "十大流入对手（客户/下游）",
+        "unit": "元",
+        "metadata": {},
+        "option": {
+          "title": {
+            "text": "十大流入对手（客户/下游）"
+          },
+          "tooltip": {
+            "trigger": "axis",
+            "axisPointer": {
+              "type": "shadow"
+            }
+          },
+          "xAxis": {
+            "type": "value",
+            "name": "元"
+          },
+          "yAxis": {
+            "type": "category",
+            "data": [
+              "示例客户***001"
+            ]
+          },
+          "series": [
+            {
+              "name": "金额",
+              "type": "bar",
+              "data": [
+                405000.0
+              ],
+              "itemStyle": {
+                "color": "5B9BD5"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "chart_id": "top_outflow_counterparties",
+        "title": "十大流出对手（供应商/上游）",
+        "unit": "元",
+        "metadata": {},
+        "option": {
+          "title": {
+            "text": "十大流出对手（供应商/上游）"
+          },
+          "tooltip": {
+            "trigger": "axis",
+            "axisPointer": {
+              "type": "shadow"
+            }
+          },
+          "xAxis": {
+            "type": "value",
+            "name": "元"
+          },
+          "yAxis": {
+            "type": "category",
+            "data": [
+              "示例供应商***001"
+            ]
+          },
+          "series": [
+            {
+              "name": "金额",
+              "type": "bar",
+              "data": [
+                300000.0
+              ],
+              "itemStyle": {
+                "color": "ED7D31"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "chart_id": "future_cash_projection",
+        "title": "未来12个月期末现金推演（三情景）",
+        "unit": "元",
+        "metadata": {
+          "assumptions": {
+            "opening_cash": 205000.0,
+            "monthly_operating_inflow": 135000.0,
+            "monthly_operating_outflow": 100000.0,
+            "monthly_related_party_net_inflow": 0.0,
+            "new_loan_principal": 0.0,
+            "new_loan_annual_rate": 0.0,
+            "new_loan_term_months": 0
+          },
+          "snapshot": true
+        },
+        "option": {
+          "title": {
+            "text": "未来12个月期末现金推演（三情景）"
+          },
+          "tooltip": {
+            "trigger": "axis"
+          },
+          "legend": {
+            "data": [
+              "基线",
+              "压力情景1（收入-20%、支出-10%）",
+              "压力情景2（收入-30%、支出-15%）"
+            ]
+          },
+          "xAxis": {
+            "type": "category",
+            "data": [
+              "2026-09",
+              "2026-10",
+              "2026-11",
+              "2026-12",
+              "2027-01",
+              "2027-02",
+              "2027-03",
+              "2027-04",
+              "2027-05",
+              "2027-06",
+              "2027-07",
+              "2027-08"
+            ]
+          },
+          "yAxis": {
+            "type": "value",
+            "name": "元"
+          },
+          "series": [
+            {
+              "name": "基线",
+              "type": "line",
+              "data": [
+                240000.0,
+                275000.0,
+                310000.0,
+                345000.0,
+                380000.0,
+                415000.0,
+                450000.0,
+                485000.0,
+                520000.0,
+                555000.0,
+                590000.0,
+                625000.0
+              ],
+              "itemStyle": {
+                "color": "4472C4"
+              },
+              "smooth": false
+            },
+            {
+              "name": "压力情景1（收入-20%、支出-10%）",
+              "type": "line",
+              "data": [
+                223000.0,
+                241000.0,
+                259000.0,
+                277000.0,
+                295000.0,
+                313000.0,
+                331000.0,
+                349000.0,
+                367000.0,
+                385000.0,
+                403000.0,
+                421000.0
+              ],
+              "itemStyle": {
+                "color": "4472C4"
+              },
+              "smooth": false
+            },
+            {
+              "name": "压力情景2（收入-30%、支出-15%）",
+              "type": "line",
+              "data": [
+                214500.0,
+                224000.0,
+                233500.0,
+                243000.0,
+                252500.0,
+                262000.0,
+                271500.0,
+                281000.0,
+                290500.0,
+                300000.0,
+                309500.0,
+                319000.0
+              ],
+              "itemStyle": {
+                "color": "4472C4"
+              },
+              "smooth": false
+            }
+          ]
+        }
+      }
+    ],
+    "omitted_charts": [],
+    "warnings": []
+  },
+  "error": null
+}

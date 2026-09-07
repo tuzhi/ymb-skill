@@ -63,7 +63,7 @@ DTO 定义在 `models/`：
 
 ## BiAnalysisService
 
-BI 接口位于 `../../bank-statement-bi-analysis/bank_statement_bi_analysis/`：
+BI 接口位于 `../../bank-statement-bi-analysis/services/`：
 
 ```python
 BiAnalysisService(workspace_path: str | Path)

@@ -69,5 +69,14 @@ BI 先生成与渲染技术无关的统一 `ChartBundle`，Excel 原生图表和
 ## 安装到 skills 目录
 
 把整个 `bank-statement-bi-analysis/` 文件夹拷入客户端 skills 目录（如 Claude Code `~/.claude/skills/`），
-或分发单文件 `dist/bank-statement-bi-analysis.skill`（zip 格式，解压到 skills 目录或在支持导入的客户端内导入）。
-打包命令：`python scripts/package_skill.py`（同时产出 `dist/<name>/` 干净文件夹与 `dist/<name>.skill`）。
+或分发单文件 `../dist/bank-statement-bi-analysis.skill`（zip 格式，解压到 skills 目录或在支持导入的客户端内导入）。
+打包命令：`python scripts/package_skill.py`（同时产出 `../dist/<name>/` 干净文件夹与 `../dist/<name>.skill`）。
+
+
+### 源码目录与构建产物
+
+- `models/`：请求、结果与图表 DTO。
+- `services/service.py`：BI 同步服务；源码调用使用 `from services import BiAnalysisService`。
+- `chart_spec.py`、`chart_renderers.py`：图表数据构造与渲染。
+- `python scripts/package_skill.py`：在仓库根目录 `../dist/` 生成 macOS/Windows ZIP。
+- 在仓库根目录运行 `python sdk/build_wheels.py`：SDK 输出到根目录 `dist/`；已发布 SDK 仍使用 `bank_statement_bi_analysis` 导入。

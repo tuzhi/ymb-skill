@@ -258,7 +258,17 @@ __all__ = [
 def _stage_bi(stage: Path) -> None:
     source = REPO_ROOT / "bank-statement-bi-analysis"
     package = stage / "bank_statement_bi_analysis"
-    _copy_tree(source / "bank_statement_bi_analysis", package)
+    package.mkdir()
+    _copy_tree(source / "models", package / "models")
+    for name in ("chart_spec.py", "chart_renderers.py"):
+        shutil.copy2(source / name, package / name)
+    shutil.copy2(source / "services" / "service.py", package / "service.py")
+    shutil.copy2(source / "services" / "__init__.py", package / "__init__.py")
+    _rewrite_python(package, (
+        ("from models import", "from .models import"),
+        ("from chart_spec import", "from .chart_spec import"),
+        ("from chart_renderers import", "from .chart_renderers import"),
+    ))
 
     engine = package / "engine"
     engine.mkdir()
@@ -274,6 +284,8 @@ def _stage_bi(stage: Path) -> None:
         (
             ("from build_bi_report_v3 import", "from .build_bi_report_v3 import"),
             ("from generate_vars import", "from .generate_vars import"),
+            ("from chart_spec import", "from ..chart_spec import"),
+            ("from chart_renderers import", "from ..chart_renderers import"),
             (
                 "sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))\n",
                 "",

@@ -7,9 +7,9 @@ from typing import Any
 import json
 import sys
 
-from .chart_renderers import render_echarts
-from .chart_spec import build_chart_bundle
-from .models import (
+from chart_renderers import render_echarts
+from chart_spec import build_chart_bundle
+from models import (
     AIAnalysisSummaryDTO,
     BiAnalysisRequest,
     BiAnalysisResult,

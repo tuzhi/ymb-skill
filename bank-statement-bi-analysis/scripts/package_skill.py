@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """Package this skill for distribution.
 
-Writes two deliverables to <skill_dir>/dist:
+Writes two deliverables to <repo_root>/dist:
   1. <name>/       — clean project folder (drop into any skills directory)
   2. <name>.skill  — single-file archive (zip) of the same content
 The dist directory, caches, .DS_Store and this packager script are excluded.
@@ -38,7 +38,9 @@ def _is_excluded(relative_path):
     parts = relative_path.parts
     if not parts:
         return True
-    if any(part in {"dist", "testdata", "runs", ".claude", "tests", "__pycache__"} for part in parts):
+    if any(part in {"dist", "dist-sdk", "build", "testdata", "runs", ".claude", "tests", "__pycache__"} for part in parts):
+        return True
+    if any(part.endswith(".egg-info") for part in parts):
         return True
     if parts[-1] in {".DS_Store"} or parts[-1].endswith((".skill", ".pyc")):
         return True
@@ -73,7 +75,7 @@ def package_skill(skill_dir, output=None, platform=None):
     if not (root / "SKILL.md").is_file():
         raise FileNotFoundError(f"SKILL.md not found in skill directory: {root}")
 
-    dist_dir = root / "dist"
+    dist_dir = root.parent / "dist"
     dist_dir.mkdir(exist_ok=True)
     if platform is not None and platform not in SUPPORTED_PLATFORMS:
         raise ValueError(f"unsupported platform: {platform}")

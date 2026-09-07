@@ -11,7 +11,7 @@ BI_ROOT = Path(__file__).resolve().parents[1]
 if str(BI_ROOT) not in sys.path:
     sys.path.insert(0, str(BI_ROOT))
 
-from bank_statement_bi_analysis import (  # noqa: E402
+from services import (  # noqa: E402
     AIAnalysisSummaryDTO,
     BiAnalysisRequest,
     BiAnalysisService,

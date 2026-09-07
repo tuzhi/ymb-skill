@@ -6,7 +6,7 @@ from collections.abc import Mapping, Sequence
 from math import isfinite
 from typing import Any
 
-from .models import ChartBundle, ChartSpec, OmittedChart, SeriesSpec
+from models import ChartBundle, ChartSpec, OmittedChart, SeriesSpec
 
 
 def build_chart_bundle(

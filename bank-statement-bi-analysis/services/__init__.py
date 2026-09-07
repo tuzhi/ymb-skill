@@ -1,6 +1,6 @@
 """经营流水 BI 分析同步服务。"""
 
-from .models import (
+from models import (
     AIAnalysisSummaryDTO,
     BiAnalysisRequest,
     BiAnalysisResult,
