@@ -59,6 +59,22 @@ class ExecutionPlanTest(unittest.TestCase):
             self.assertEqual(actual, expected)
             self.assertNotEqual(actual.parent, SKILL_ROOT)
 
+    def test_source_checkout_runs_are_outside_repository(self):
+        from unittest.mock import patch
+        repo = SKILL_ROOT.parent
+        with patch.dict(os.environ, {}, clear=True):
+            for directory in (repo, SKILL_ROOT, SKILL_ROOT / "scripts"):
+                self.assertEqual(
+                    Path(resolve_run_root(None, cwd=str(directory))),
+                    repo.parent / (repo.name + "-data") / "runs",
+                )
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(
+            os.environ, {"YMB_STANDARDIZATION_DATA_ROOT": tmp}
+        ):
+            self.assertEqual(Path(resolve_run_root(None, cwd=str(repo))), Path(tmp) / "runs")
+            explicit = str(Path(tmp) / "explicit")
+            self.assertEqual(resolve_run_root(explicit, cwd=str(repo)), explicit)
+
     def test_same_input_reuses_active_execution_plan(self):
         with tempfile.TemporaryDirectory() as tmp:
             input_path = Path(tmp) / "input"

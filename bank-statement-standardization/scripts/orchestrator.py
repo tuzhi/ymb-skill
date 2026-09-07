@@ -89,7 +89,7 @@ def main(argv=None):
     )
     parser.add_argument("--client", help="客户名称兼交付物归档名；未传时使用原始输入文件夹名称")
     parser.add_argument("--folder")
-    parser.add_argument("--run-root", help="每次运行的独立归档目录，默认 ./runs")
+    parser.add_argument("--run-root", help="运行归档目录；源码仓库内默认同级 <仓库名>-data/runs，其他工作区默认 ./runs")
     parser.add_argument("--account-type", choices=["对公", "个人", "未知"])
     parser.add_argument(
         "--file-sleep-seconds",

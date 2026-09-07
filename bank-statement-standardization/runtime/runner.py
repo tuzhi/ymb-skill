@@ -310,7 +310,19 @@ def pipeline_result_template_path(skill_dir):
 def resolve_run_root(explicit_run_root, cwd=None):
     if explicit_run_root:
         return os.path.abspath(explicit_run_root)
-    return os.path.abspath(os.path.join(cwd or os.getcwd(), "runs"))
+    working_dir = os.path.abspath(cwd or os.getcwd())
+    repo_root = os.path.dirname(SKILL_DIR)
+    # 源码仓库内调试时将运行产物放到同级数据目录，避免污染 IDE 项目树。
+    # 安装后的 Skill、外部任务工作区及显式 --run-root 保持原有路径约定。
+    if (
+        os.path.isdir(os.path.join(repo_root, "sdk"))
+        and os.path.isfile(os.path.join(repo_root, "pyproject.toml"))
+        and os.path.splitdrive(working_dir)[0] == os.path.splitdrive(repo_root)[0]
+        and os.path.commonpath([working_dir, repo_root]) == repo_root
+    ):
+        data_root = os.environ.get("YMB_STANDARDIZATION_DATA_ROOT") or f"{repo_root}-data"
+        return os.path.abspath(os.path.join(os.path.expanduser(data_root), "runs"))
+    return os.path.join(working_dir, "runs")
 
 
 def normalize_relpath(path):

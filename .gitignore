@@ -38,6 +38,10 @@ htmlcov/
 .codegraph/
 
 # Runtime outputs
+tmp/
+runs/
+output/
+outputs/
 bank-statement-standardization/runs/
 token-vault-service/logs/
 log/
