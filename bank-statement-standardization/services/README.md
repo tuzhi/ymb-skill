@@ -57,6 +57,30 @@ DTO 定义在 `models/`：
 保持 DataFrame。`to_summary_dict()` 返回不含明细的轻量结果，`write_zip()`
 把 DataFrame 逐行编码并直接写入 ZIP，不在内存中构造完整 dict 或 JSON 字符串。
 
+完整结果与仅数据集的 ZIP 读写：
+
+```python
+# 完整结果：包含状态、汇总、QC、dataset 等全部公开字段。
+result.write_zip("result.zip")
+restored = StandardizationResult.read_zip("result.zip")
+
+# 仅数据集：包含六张表，不包含运行状态和汇总。
+result.write_dataset("dataset.zip")
+dataset = StandardizationResult.read_dataset("dataset.zip")
+for transaction in dataset.transactions:
+    print(transaction.transaction_id)
+```
+
+默认 ZIP 成员名分别为 `standardization_result.json`、`dataset.json`；四个方法均可通过
+`member_name` 指定 ZIP 根目录成员名。`read_zip()` 返回 `StandardizationResult`，
+`read_dataset()` 返回 `StandardizationDatasetDTO`，不会修改已有 result。
+读取直接访问指定成员，不将 ZIP 解压到磁盘；缺失/重复成员或数据集结构不正确会报错。
+
+写入端保持逐行序列化；读取端一次加载完整 JSON，需要相应内存。还原后的数据表底层是
+英文键的行记录列表，迭代 `.transactions` 等表时得到行 DTO，不自动恢复原中文 DataFrame、
+索引或 dtype。日期保持 ISO 字符串，金额遵循现有 JSON 数值表示，空值保持 `null`/`None`；
+保证公开 JSON 数据往返一致，而非原 Python 对象类型逐项复原。
+
 `InputFile.open_password` 只在当前同步调用内存中存在，并转换为相对路径密码映射传给 Stage 1 Reader；不会生成密码提示文件，也不会进入结果 DTO、Run 日志或错误包。
 `StandardizationResult.action` 只描述当前 `next_action` 的确定性控制动作；CLI 对宿主仅返回该控制面、失败文件摘要及成功时的 `summary`，完整逐文件结果和 QC 继续保存在 `pipeline_result.json`。
 公开控制结果遵循 `harness/protocols/v1/skill-result.template.json`，枚举语义见同目录 `protocol-enums.json`：`status` 只使用 `RUNNING / DONE / ERROR / BLOCKED`，专家行为只由 `next_action` 决定。

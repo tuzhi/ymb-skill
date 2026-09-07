@@ -4,7 +4,7 @@
   "next_action": "DELIVER",
   "message": "全部 Pipeline、QC 和 Validator 已通过",
   "client": {
-    "client_name": "黄么其",
+    "client_name": "示例客户A",
     "client_no": null,
     "client_org_name": null,
     "client_org_no": null
@@ -229,14 +229,14 @@
     "transactions": [
       {
         "transaction_id": "TX-af97d9a0a90d",
-        "client_name": "黄么其",
+        "client_name": "示例客户A",
         "account_type": "个人",
-        "owner_name": "郭月娥",
-        "owner_account": "6217002060004223794",
+        "owner_name": "示例客户B",
+        "owner_account": "6217***********3794",
         "bank_name": "中国建设银行",
         "transaction_time": "2025-07-30",
-        "counterparty_name": "郭月娥",
-        "counterparty_account": "6217994260001312992",
+        "counterparty_name": "示例客户B",
+        "counterparty_account": "6217***********2992",
         "income_amount": null,
         "expense_amount": 500.0,
         "transaction_amount": -500.0,
@@ -262,14 +262,14 @@
       },
       {
         "transaction_id": "TX-85c768f613fd",
-        "client_name": "黄么其",
+        "client_name": "示例客户A",
         "account_type": "个人",
-        "owner_name": "郭月娥",
-        "owner_account": "6217002060004223794",
+        "owner_name": "示例客户B",
+        "owner_account": "6217***********3794",
         "bank_name": "中国建设银行",
         "transaction_time": "2025-08-01",
-        "counterparty_name": "郭月娥",
-        "counterparty_account": "6217994260001312992",
+        "counterparty_name": "示例客户B",
+        "counterparty_account": "6217***********2992",
         "income_amount": null,
         "expense_amount": 10000.0,
         "transaction_amount": -10000.0,
@@ -299,11 +299,11 @@
         "date": "2025-07-21",
         "accounts": [
           {
-            "account": "6217002060004223794",
+            "account": "6217***********3794",
             "balance": 0.0
           },
           {
-            "account": "6222620660003403560",
+            "account": "6222***********3560",
             "balance": 2874.58
           }
         ],
@@ -313,11 +313,11 @@
         "date": "2025-07-22",
         "accounts": [
           {
-            "account": "6217002060004223794",
+            "account": "6217***********3794",
             "balance": 0.0
           },
           {
-            "account": "6222620660003403560",
+            "account": "6222***********3560",
             "balance": 3395.58
           }
         ],
@@ -326,10 +326,10 @@
     ],
     "accounts": [
       {
-        "owner_name": "郭月娥",
+        "owner_name": "示例客户B",
         "account_type": "个人",
         "bank_name": "中国建设银行",
-        "owner_account": "6217002060004223794",
+        "owner_account": "6217***********3794",
         "transaction_count": 307,
         "total_inflow": 1997312.69,
         "total_outflow": 2034698.41,
@@ -338,10 +338,10 @@
         "source_files": "hqmx_20260729110506.pdf"
       },
       {
-        "owner_name": "黄么其",
+        "owner_name": "示例客户A",
         "account_type": "个人",
         "bank_name": "交通银行",
-        "owner_account": "6222620660003403560",
+        "owner_account": "6222***********3560",
         "transaction_count": 2930,
         "total_inflow": 3385861.09,
         "total_outflow": 3381225.15,
@@ -352,7 +352,7 @@
     ],
     "balance_checks": [
       {
-        "account": "6217002060004223794",
+        "account": "6217***********3794",
         "transaction_count": 307,
         "status": "通过",
         "balance_breakpoint_count": 0,
@@ -362,7 +362,7 @@
         "closing_balance": 3493.5
       },
       {
-        "account": "6222620660003403560",
+        "account": "6222***********3560",
         "transaction_count": 2930,
         "status": "通过",
         "balance_breakpoint_count": 0,
@@ -415,7 +415,7 @@
   },
   "deliverable": {
     "status": "DONE",
-    "path": "artifacts/黄么其_已清洗_待分析.xlsx",
+    "path": "artifacts/示例客户A_已清洗_待分析.xlsx",
     "sha256": "34a711056b0aa8c145aa9d27cc528e02a2efd82a4fd9c9c4405555cf4971acbf",
     "message": ""
   }

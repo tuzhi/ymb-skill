@@ -172,6 +172,35 @@ class StandardizationResult:
         member_name: str = "standardization_result.json",
     ) -> str:
         """把完整 DTO 逐行编码并直接压缩到 ZIP，不创建完整 dict 或 JSON 字符串。"""
+        return self._write_archive(path, member_name, self)
+
+    def write_dataset(
+        self, path: str | os.PathLike[str], *, member_name: str = "dataset.json",
+    ) -> str:
+        """仅将六张 dataset 表逐行写入 ZIP，不包含运行状态、汇总或交付信息。"""
+        return self._write_archive(path, member_name, self.dataset)
+
+    @classmethod
+    def _write_object(cls, stream, value, encoder) -> None:
+        """共享对象写入逻辑；数据表始终逐行编码，避免展开整份 DataFrame。"""
+        stream.write(b"{")
+        for index, item in enumerate(fields(value)):
+            if index:
+                stream.write(b",")
+            cls._write_chunks(stream, encoder.iterencode(item.name))
+            stream.write(b":")
+            child = getattr(value, item.name)
+            if isinstance(child, StandardizationDatasetDTO):
+                cls._write_object(stream, child, encoder)
+            elif isinstance(child, DatasetTableDTO):
+                cls._write_dataset_table(stream, child, encoder)
+            else:
+                cls._write_chunks(stream, encoder.iterencode(child))
+        stream.write(b"}")
+
+    @classmethod
+    def _write_archive(cls, path, member_name, value) -> str:
+        """临时文件写完后原子替换目标；失败时不破坏已有 ZIP。"""
         if not member_name or Path(member_name).name != member_name:
             raise ValueError("member_name 必须是 ZIP 根目录下的单个文件名")
         destination = Path(path).expanduser().resolve()
@@ -186,7 +215,7 @@ class StandardizationResult:
             ensure_ascii=False,
             allow_nan=False,
             separators=(",", ":"),
-            default=self._json_default,
+            default=cls._json_default,
         )
         try:
             with zipfile.ZipFile(
@@ -197,40 +226,55 @@ class StandardizationResult:
             ) as archive:
                 with archive.open(member_name, mode="w", force_zip64=True) as raw:
                     with io.BufferedWriter(raw, buffer_size=1024 * 1024) as stream:
-                        stream.write(b"{")
-                        first_field = True
-                        for item in fields(self):
-                            if first_field:
-                                first_field = False
-                            else:
-                                stream.write(b",")
-                            self._write_chunks(stream, encoder.iterencode(item.name))
-                            stream.write(b":")
-                            value = getattr(self, item.name)
-                            if item.name != "dataset":
-                                self._write_chunks(stream, encoder.iterencode(value))
-                                continue
-                            stream.write(b"{")
-                            first_dataset = True
-                            for dataset_field in fields(value):
-                                if first_dataset:
-                                    first_dataset = False
-                                else:
-                                    stream.write(b",")
-                                self._write_chunks(
-                                    stream,
-                                    encoder.iterencode(dataset_field.name),
-                                )
-                                stream.write(b":")
-                                self._write_dataset_table(
-                                    stream,
-                                    getattr(value, dataset_field.name),
-                                    encoder,
-                                )
-                            stream.write(b"}")
-                        stream.write(b"}")
+                        cls._write_object(stream, value, encoder)
             os.replace(temporary, destination)
         finally:
             if os.path.exists(temporary):
                 os.unlink(temporary)
         return str(destination)
+
+    @staticmethod
+    def _read_archive(path, member_name) -> dict[str, Any]:
+        """直接读取指定 ZIP 成员，不解压到磁盘；读取端需要容纳完整 JSON。"""
+        if not member_name or Path(member_name).name != member_name:
+            raise ValueError("member_name 必须是 ZIP 根目录下的单个文件名")
+        with zipfile.ZipFile(path) as archive:
+            if archive.namelist().count(member_name) != 1:
+                raise ValueError(f"ZIP 必须包含唯一的 {member_name}")
+            with archive.open(member_name) as stream:
+                payload = json.load(stream)
+        if not isinstance(payload, dict):
+            raise ValueError("JSON 根节点必须是对象")
+        return payload
+
+    @staticmethod
+    def _read_dataset_payload(payload) -> StandardizationDatasetDTO:
+        """还原英文行记录；不猜测日期类型，也不伪造原 DataFrame 的索引和 dtype。"""
+        names = {item.name for item in fields(StandardizationDatasetDTO)}
+        if not isinstance(payload, dict) or set(payload) != names:
+            raise ValueError("dataset 必须包含完整的六张数据表")
+        for name, rows in payload.items():
+            if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+                raise ValueError(f"dataset.{name} 必须是对象数组")
+        return StandardizationDatasetDTO.from_mapping(payload)
+
+    @classmethod
+    def read_zip(
+        cls, path: str | os.PathLike[str], *, member_name: str = "standardization_result.json",
+    ) -> StandardizationResult:
+        """读取 write_zip 的完整结果；恢复状态枚举、引用元组及六张表的 DTO 包装。"""
+        payload = cls._read_archive(path, member_name)
+        payload["dataset"] = cls._read_dataset_payload(payload.get("dataset"))
+        # JSON 没有元组类型，恢复结果模型声明的 artifact_refs 类型。
+        refs = payload.get("artifact_refs", [])
+        if not isinstance(refs, list) or any(not isinstance(ref, str) for ref in refs):
+            raise ValueError("artifact_refs 必须是字符串数组")
+        payload["artifact_refs"] = tuple(refs)
+        return cls(**payload)
+
+    @classmethod
+    def read_dataset(
+        cls, path: str | os.PathLike[str], *, member_name: str = "dataset.json",
+    ) -> StandardizationDatasetDTO:
+        """读取 write_dataset 的 ZIP，只返回 dataset，不构造缺少运行信息的结果对象。"""
+        return cls._read_dataset_payload(cls._read_archive(path, member_name))

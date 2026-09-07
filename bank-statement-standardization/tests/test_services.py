@@ -340,6 +340,65 @@ class StatementServiceTests(unittest.TestCase):
         ))
         self.assertFalse(self._contains_chinese_mapping_key(payload["dataset"]))
 
+    def test_result_and_dataset_zip_round_trip(self):
+        payload = json.loads((SKILL_ROOT / "services/examples/standardization_result.example.json").read_text())
+        result = StandardizationResult(**payload, artifact_refs=("artifacts/demo.xlsx",))
+        with tempfile.TemporaryDirectory() as tmp:
+            full, again, data = (Path(tmp) / name for name in ("full.zip", "again.zip", "data.zip"))
+            result.write_zip(full, member_name="custom.json")
+            restored = StandardizationResult.read_zip(full, member_name="custom.json")
+            self.assertEqual(restored.to_summary_dict(), result.to_summary_dict())
+            self.assertEqual(restored.artifact_refs, result.artifact_refs)
+            self.assertIs(type(restored.status), type(result.status))
+            restored.write_zip(again)
+            with zipfile.ZipFile(full) as a, zipfile.ZipFile(again) as b:
+                self.assertEqual(json.loads(a.read("custom.json")), json.loads(b.read("standardization_result.json")))
+            restored.write_dataset(data)
+            dataset = StandardizationResult.read_dataset(data)
+            self.assertIsInstance(dataset, StandardizationDatasetDTO)
+            for name in dataset:
+                self.assertEqual(list(dataset.table(name)), list(result.dataset.table(name)))
+            self.assertIsInstance(next(iter(dataset.daily_balances)).accounts[0], AccountBalanceDTO)
+            with zipfile.ZipFile(data) as archive:
+                self.assertEqual(json.loads(archive.read("dataset.json")), payload["dataset"])
+
+    def test_dataframe_and_empty_dataset_zip_round_trip(self):
+        from dataclasses import replace
+        from datetime import datetime
+        from decimal import Decimal
+
+        payload = json.loads((SKILL_ROOT / "services/examples/standardization_result.example.json").read_text())
+        frame = pd.DataFrame([{
+            "交易唯一编号": "TX-test", "交易时间": datetime(2026, 9, 7, 12),
+            "收入金额": Decimal("12.50"), "支出金额": float("nan"), "本方账户": "00123",
+        }])
+        result = StandardizationResult(**{**payload, "dataset": {"transactions": frame}})
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "dataset.zip"
+            result.write_dataset(path, member_name="rows.json")
+            dataset = StandardizationResult.read_dataset(path, member_name="rows.json")
+            row = next(iter(dataset.transactions))
+            self.assertEqual(row.transaction_time, "2026-09-07T12:00:00")
+            self.assertEqual(row.income_amount, 12.5)
+            self.assertIsNone(row.expense_amount)
+            self.assertEqual(row.owner_account, "00123")
+            self.assertIs(result.dataset["transactions"], frame)
+            replace(result, dataset={}).write_dataset(path)
+            self.assertFalse(StandardizationResult.read_dataset(path))
+
+    def test_zip_read_rejects_wrong_member_and_dataset_shape(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "invalid.zip"
+            for value in ([], {}, {"transactions": "not rows"}):
+                with zipfile.ZipFile(path, "w") as archive:
+                    archive.writestr("dataset.json", json.dumps(value))
+                with self.assertRaises(ValueError):
+                    StandardizationResult.read_dataset(path)
+            with self.assertRaises(ValueError):
+                StandardizationResult.read_zip(path)
+            with self.assertRaises(ValueError):
+                StandardizationResult.read_dataset(path, member_name="../dataset.json")
+
     def test_execute_standardization_uses_supplied_rule_snapshot_and_returns_dto(self):
         production = (
             CORE_PACKAGE
