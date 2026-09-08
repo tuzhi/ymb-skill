@@ -9,41 +9,11 @@ from pathlib import Path
 import sys
 
 
-def _add_core_path(repo_root: Path) -> None:
-    core = repo_root / "ymb-standardization-core" / "src"
-    if str(core) not in sys.path:
-        sys.path.insert(0, str(core))
-
-
-def _load_support_rows(matrix_path: Path) -> list[dict]:
-    if not matrix_path.exists():
-        return []
-    from openpyxl import load_workbook
-
-    wb = load_workbook(matrix_path, read_only=True, data_only=True)
-    ws = wb.active
-    rows = list(ws.iter_rows(values_only=True))
-    if not rows:
-        return []
-    header = [str(value or "").strip() for value in rows[0]]
-    records = []
-    for values in rows[1:]:
-        rec = {}
-        for idx, name in enumerate(header):
-            if name:
-                rec[name] = "" if idx >= len(values) or values[idx] is None else str(values[idx]).strip()
-        if any(rec.values()):
-            records.append(rec)
-    return records
+from inspect_fingerprint import _load_support_rows, _read_result, _support_paths
 
 
 def _read_rows(repo_root: Path, path: Path):
-    _add_core_path(repo_root)
-    from ymb_standardization_core import core
-    from ymb_standardization_core.readers import input_router
-
-    input_router.configure_readers(core.read_rows_excel, core.read_rows_csv, core.NotABankStatement)
-    result = input_router.read_rows(str(path))
+    result = _read_result(repo_root, path)
     return result.kind, result.rows, result.route_info
 
 
@@ -91,17 +61,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--file", required=True)
     parser.add_argument("--fingerprint-id", required=True, help="Fingerprint id to compare")
     parser.add_argument("--limit", type=int, default=20)
-    parser.add_argument("--support-matrix", default="bank-statement-standardization/testdata/support_matrix.xlsx")
+    parser.add_argument("--support-matrix", help="指定 support_matrix.xlsx")
+    parser.add_argument("--testdata-root", help="支持矩阵样本根目录")
     args = parser.parse_args(argv)
 
     repo_root = Path(args.repo_root).resolve()
     file_path = Path(args.file)
     if not file_path.is_absolute():
         file_path = repo_root / file_path
-    matrix_path = Path(args.support_matrix)
-    if not matrix_path.is_absolute():
-        matrix_path = repo_root / matrix_path
-    testdata_root = repo_root / "bank-statement-standardization" / "testdata"
+    testdata_root, matrix_path = _support_paths(repo_root, args.testdata_root, args.support_matrix)
+    if not matrix_path.is_file():
+        parser.error(f"支持矩阵不存在，请指定 --support-matrix：{matrix_path}")
+    if args.limit < 1:
+        parser.error("--limit 必须大于 0")
 
     kind, rows, route_info = _read_rows(repo_root, file_path)
     target_sig = _signature(rows)

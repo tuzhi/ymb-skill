@@ -8,8 +8,30 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
 import sys
+
+
+def _data_root(repo_root: Path) -> Path:
+    return Path(os.environ.get("YMB_STANDARDIZATION_DATA_ROOT", str(repo_root) + "-data")).expanduser()
+
+
+def _support_paths(repo_root: Path, testdata_root=None, support_matrix=None):
+    """显式矩阵优先；缺省不擅自选取某一次历史回归结果。"""
+    root = Path(testdata_root).expanduser() if testdata_root else _data_root(repo_root) / "testdata"
+    if not root.is_absolute():
+        root = repo_root / root
+    matrix = Path(support_matrix).expanduser() if support_matrix else root / "support_matrix.xlsx"
+    if not matrix.is_absolute():
+        matrix = repo_root / matrix
+    # 使用回归归档的矩阵时，从同目录基准恢复其真实样本根目录。
+    baseline = matrix.with_name("baseline_summary.json")
+    if not testdata_root and baseline.is_file():
+        configured = json.loads(baseline.read_text(encoding="utf-8")).get("testdata_root")
+        if configured and Path(configured).is_absolute():
+            root = Path(configured)
+    return root, matrix
 
 
 def _add_core_path(repo_root: Path) -> None:
@@ -25,7 +47,10 @@ def _load_support_rows(matrix_path: Path) -> list[dict]:
 
     wb = load_workbook(matrix_path, read_only=True, data_only=True)
     ws = wb.active
-    rows = list(ws.iter_rows(values_only=True))
+    try:
+        rows = list(ws.iter_rows(values_only=True))
+    finally:
+        wb.close()
     if not rows:
         return []
     header = [str(value or "").strip() for value in rows[0]]
@@ -44,7 +69,7 @@ def _load_support_rows(matrix_path: Path) -> list[dict]:
 def _read_result(repo_root: Path, file_path: Path):
     _add_core_path(repo_root)
     from ymb_standardization_core import core
-    from ymb_standardization_core.readers.input_router import ReadResult
+    from ymb_standardization_core.models.read_result import ReadResult
 
     kind, preamble, rows, route_info = core.read_rows(str(file_path))
     return ReadResult(kind=kind, preamble=preamble, rows=rows, route_info=route_info)
@@ -83,9 +108,11 @@ def _relative_or_absolute(path: Path, root: Path) -> str:
         return str(path)
 
 
-def _support_peers(repo_root: Path, matrix_path: Path, fingerprint_id: str, suffix: str, limit: int = 20) -> list[dict]:
+def _support_peers(repo_root: Path, matrix_path: Path, fingerprint_id: str, suffix: str, limit: int = 20, testdata_root: Path | None = None) -> list[dict]:
+    if not fingerprint_id:
+        return []
     rows = _load_support_rows(matrix_path)
-    testdata_root = repo_root / "bank-statement-standardization" / "testdata"
+    testdata_root = testdata_root or _data_root(repo_root) / "testdata"
     peers = []
     for row in rows:
         row_fingerprint_id = row.get("fingerprint_id") or row.get("router类")
@@ -122,6 +149,11 @@ def _recommendation(route_info: dict, peers: list[dict]) -> dict:
             "status": "matched_unique_no_peers",
             "action": "Treat as first maintained sample for this fingerprint; verify bank/account_type evidence manually.",
         }
+    if decision == "matched_incomplete":
+        return {
+            "status": "matched_incomplete",
+            "action": "模板已定位但缺少必需列；检查 missing_required_columns，不要当作未识别新增规则。",
+        }
     if decision == "ambiguous":
         return {
             "status": "ambiguous",
@@ -139,27 +171,28 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--file", required=True, help="Target Excel/PDF file")
     parser.add_argument(
         "--support-matrix",
-        default="bank-statement-standardization/testdata/support_matrix.xlsx",
+        default=None,
         help="support_matrix.xlsx path relative to repo root or absolute",
     )
+    parser.add_argument("--testdata-root", help="支持矩阵样本根目录；默认使用外部数据目录")
     args = parser.parse_args(argv)
 
     repo_root = Path(args.repo_root).resolve()
     file_path = Path(args.file)
     if not file_path.is_absolute():
         file_path = repo_root / file_path
-    matrix_path = Path(args.support_matrix)
-    if not matrix_path.is_absolute():
-        matrix_path = repo_root / matrix_path
+    testdata_root, matrix_path = _support_paths(repo_root, args.testdata_root, args.support_matrix)
 
     result = _signature(repo_root, file_path)
     route_info = result["route_info"]
-    peers = _support_peers(repo_root, matrix_path, route_info.get("fingerprint_id", ""), file_path.suffix.lower())
+    peers = _support_peers(repo_root, matrix_path, route_info.get("fingerprint_id", ""), file_path.suffix.lower(), testdata_root=testdata_root)
     report = {
         "file": _relative_or_absolute(file_path, repo_root),
         "target": result,
         "support_matrix": {
             "path": _relative_or_absolute(matrix_path, repo_root),
+            "exists": matrix_path.is_file(),
+            "testdata_root": str(testdata_root),
             "peer_count": len(peers),
             "peers": peers,
         },

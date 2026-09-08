@@ -54,19 +54,23 @@ fingerprint 路由必须保守、确定、唯一：
 ```bash
 python parser-fingerprint-maintainer/scripts/inspect_fingerprint.py \
   --repo-root /path/to/ymb-skill \
-  --file bank-statement-standardization/testdata/<客户>/<文件>
+  --file /path/to/ymb-skill-data/testdata/<客户>/<文件>
 ```
 
 重点读取 JSON 中这些字段：
 
-- `route_info.decision`
-- `route_info.reader_id`
-- `route_info.fingerprint_id`
-- `route_info.candidates`
-- `route_info.candidate_fingerprints`
+- `target.route_info.decision`
+- `target.route_info.reader_id`
+- `target.route_info.fingerprint_id`
+- `target.route_info.candidates`
+- `target.route_info.candidate_fingerprints`
 - `target.signature`
 - `support_matrix.peers`
 - `recommendation`
+
+默认使用 `<repo-root>-data/testdata`，支持 `YMB_STANDARDIZATION_DATA_ROOT` 或 `--testdata-root` 覆盖。指定回归矩阵请传 `--support-matrix /path/to/testoutput/<run-id>/support_matrix.xlsx`；脚本会从同目录基准读取样本根目录。未提供矩阵时，`peer_count=0` 不代表没有历史样本，先看 `support_matrix.exists`。
+
+脚本从 `ymb-standardization-core/src` 导入当前内核，使用 `readers`、`fingerprint_id / reader_id`，不再使用 `parsers / parser_id`。命中仅表示识别与读取成功，不代表完整流水线、QC 和交付通过。
 
 ### 2. 判断结果
 
@@ -75,6 +79,8 @@ python parser-fingerprint-maintainer/scripts/inspect_fingerprint.py \
 - 和 `support_matrix.xlsx` 中同一 fingerprint 的样本对比。
 - 如果结构一致，可以维护到这个 fingerprint。
 - 如果样本差异明显，说明 fingerprint 可能过宽，需要收窄。
+
+`matched_incomplete`：已定位模板但缺少必需列，检查 `missing_required_columns`，不要按未识别新增规则。
 
 `unmatched`：
 
@@ -92,7 +98,7 @@ python parser-fingerprint-maintainer/scripts/inspect_fingerprint.py \
 ```bash
 python parser-fingerprint-maintainer/scripts/compare_support_matrix.py \
   --repo-root /path/to/ymb-skill \
-  --file bank-statement-standardization/testdata/<客户>/<文件> \
+  --file /path/to/ymb-skill-data/testdata/<客户>/<文件> \
   --fingerprint-id <fingerprint_id>
 ```
 
@@ -113,7 +119,7 @@ python parser-fingerprint-maintainer/scripts/compare_support_matrix.py \
       any:
       - '[HISTORYDETAIL]'
     columns:
-      all:
+      required:
         '[HISTORYDETAIL]': null
         交易时间: 交易时间
         账户余额: 账户余额
@@ -133,9 +139,9 @@ python parser-fingerprint-maintainer/scripts/compare_support_matrix.py \
 约定：
 
 - `id` 是 `fingerprint` 节点规范化后的 md5。
-- `columns.all` 的 key 是读取到的列名，value 是标准字段名；只用于识别、不映射的结构列可以写 `null`。
+- `columns.required` 的 key 是读取到的列名，value 是标准字段名；只用于识别、不映射的结构列可以写 `null`。
 - 不再使用顶层 `parser`、`parser_id`、`identity`、`layout`、`column_mapping`。
-- 不再使用 `fingerprint.data.same_row_all` 表达列匹配；列匹配统一放进 `columns.all`。
+- 不再使用 `fingerprint.data.same_row_all` 表达列匹配；新规则使用 `columns.required`；`columns.all` 仅用于旧规则兼容。
 
 ## 判断准则
 
