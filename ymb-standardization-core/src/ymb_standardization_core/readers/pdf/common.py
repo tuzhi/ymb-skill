@@ -1,5 +1,6 @@
 """多个 PDF Reader 共享的底层工具。"""
 
+import math
 import re
 
 
@@ -67,9 +68,14 @@ def should_drop_char(char, rules):
     for item in rules or []:
         if item.get("rotated"):
             matrix = char.get("matrix") or (1, 0, 0, 1)
-            if len(matrix) < 4 or (
-                abs(float(matrix[1])) <= 0.001 and abs(float(matrix[2])) <= 0.001
-            ):
+            # 横向基线由 (a, b) 决定；c 非零可能只是斜体，不能作为旋转依据。
+            # 容忍 1° 内的微小偏转；缺少矩阵或退化基线时保守保留字符。
+            if len(matrix) < 4:
+                continue
+            a, b = float(matrix[0]), float(matrix[1])
+            if not (math.isfinite(a) and math.isfinite(b)) or (a == 0 and b == 0):
+                continue
+            if abs(math.degrees(math.atan2(b, a))) <= 1.0:
                 continue
         chars = {str(value) for value in item.get("text_any", [])}
         if chars and text not in chars:

@@ -47,6 +47,26 @@ from ymb_standardization_core.transforms import repeated_header_bottom  # noqa: 
 
 
 class PdfRouterDecisionTests(unittest.TestCase):
+    def test_rotated_uses_baseline_angle_not_italic_shear(self):
+        import math
+
+        rules = [{"rotated": True}]
+        for matrix in [(1, 0, 0, 1), (1, 0, 0.21256, 1), (2, 0, 0.5, 2),
+                       (0, 0, 0, 0), (1,), None]:
+            with self.subTest(matrix=matrix):
+                self.assertFalse(common.should_drop_char({"matrix": matrix}, rules))
+        for angle, expected in [(0.5, False), (-0.5, False), (2, True),
+                                (90, True), (150, True), (180, True), (-90, True)]:
+            rad = math.radians(angle)
+            matrix = (math.cos(rad), math.sin(rad), -math.sin(rad), math.cos(rad))
+            with self.subTest(angle=angle):
+                self.assertEqual(common.should_drop_char({"matrix": matrix}, rules), expected)
+        # 同一条过滤规则的其他条件仍需同时满足。
+        self.assertFalse(common.should_drop_char(
+            {"text": "正文", "matrix": (0, 1, -1, 0)},
+            [{"rotated": True, "text_any": ["水印"]}],
+        ))
+
     class _ProbePage:
         width = 300
         height = 800
@@ -271,6 +291,45 @@ class PdfRouterDecisionTests(unittest.TestCase):
             _extract_first_page_text(pdf),
             "中国工商银行借记账户历史明细",
         )
+
+    def test_rotated_chars_removed_before_candidate_selection_including_fulltext(self):
+        class Page:
+            def __init__(self, chars):
+                self.chars = chars
+
+            def filter(self, predicate):
+                return Page([char for char in self.chars if predicate(char)])
+
+            def dedupe_chars(self):
+                return self
+
+            def extract_text(self):
+                return "".join(char["text"] for char in self.chars)
+
+            def close(self):
+                pass
+
+        page = Page([
+            {"text": "兴业银行", "matrix": (1, 0, 0, 1)},
+            {"text": "水印", "matrix": (0.5, 0.866, -0.866, 0.5)},
+            {"text": "交易明细", "matrix": (1, 0, 0, 1)},
+        ])
+        pdf = mock.Mock(pages=[page], metadata={"Producer": "test"})
+        prefix = "ymb_standardization_core.readers.pdf_input."
+        with mock.patch(prefix + "_open_pdf") as opened, mock.patch(
+            prefix + "_route_pdf_from_text", return_value={"decision": "unmatched"}
+        ) as route, mock.patch(
+            prefix + "_probe_route_candidates", return_value={"decision": "matched_incomplete"}
+        ) as probe:
+            opened.return_value.__enter__.return_value = pdf
+            read_pdf_rows("unused.pdf")
+
+        self.assertEqual(route.call_count, 2)  # 首页与全文回退均使用清洁证据。
+        for call in route.call_args_list:
+            self.assertEqual(call.args[1], "兴业银行交易明细")
+            self.assertEqual(call.args[0].metadata, pdf.metadata)
+        self.assertIs(probe.call_args.args[0], pdf)  # Reader 仍接收原 PDF。
+        self.assertEqual(page.extract_text(), "兴业银行水印交易明细")
 
     def test_coordinate_boundaries_use_gap_between_header_boxes(self):
         boundaries = coordinate_table._coordinate_boundaries(

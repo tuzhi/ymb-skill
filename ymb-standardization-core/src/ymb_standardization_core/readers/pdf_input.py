@@ -228,12 +228,16 @@ def read_pdf_rows(path, open_password=None, route_rules=None):
     with _open_pdf(path, open_password=open_password) as pdf:
         # 大多数正式导出文件的身份与表头都在首页。首页缓存由随后执行的
         # Reader 复用并释放；首页不能唯一命中时才逐页补充全文。
-        text = _extract_first_page_text(pdf)
+        # 路由证据统一排除旋转字符，避免水印打断标题而无法进入候选。
+        # 仅使用派生页，不修改原 PDF；Reader 正文仍按各 YAML 的配置清理。
+        routing_pdf = _prepare_pdf_reader_view(pdf, {"drop_chars": [{"rotated": True}]})
+        routing_pdf.metadata = pdf.metadata
+        text = _extract_first_page_text(routing_pdf)
         preamble = text
-        route_info = _route_pdf_from_text(pdf, text, route_rules)
+        route_info = _route_pdf_from_text(routing_pdf, text, route_rules)
         if not route_info.get("candidates"):
-            text = extract_pdf_text(pdf)
-            route_info = _route_pdf_from_text(pdf, text, route_rules)
+            text = extract_pdf_text(routing_pdf)
+            route_info = _route_pdf_from_text(routing_pdf, text, route_rules)
         route_info = _probe_route_candidates(pdf, text, route_info)
         reader_pdf = _prepare_pdf_reader_view(pdf, route_info)
         if reader_pdf is not pdf:

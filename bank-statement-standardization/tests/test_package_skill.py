@@ -159,8 +159,8 @@ class PackageSkillTest(unittest.TestCase):
             self.assertEqual(
                 [archive.name for archive in archives],
                 [
-                    "bank-statement-standardization_v1.4.12_macos.zip",
-                    "bank-statement-standardization_v1.4.12_windows.zip",
+                    f"bank-statement-standardization_v{package_skill.workspace_version(SKILL_ROOT.parent)}_macos.zip",
+                    f"bank-statement-standardization_v{package_skill.workspace_version(SKILL_ROOT.parent)}_windows.zip",
                 ],
             )
             packages = {}
@@ -176,8 +176,9 @@ class PackageSkillTest(unittest.TestCase):
                         )),
                     }
 
-            macos = packages["bank-statement-standardization_v1.4.12_macos.zip"]
-            windows = packages["bank-statement-standardization_v1.4.12_windows.zip"]
+            version = package_skill.workspace_version(SKILL_ROOT.parent)
+            macos = packages[f"bank-statement-standardization_v{version}_macos.zip"]
+            windows = packages[f"bank-statement-standardization_v{version}_windows.zip"]
             posix_path = "bank-statement-standardization/scripts/run-posix.sh"
             windows_path = "bank-statement-standardization/scripts/run-windows.cmd"
             self.assertIn(posix_path, macos["names"])
