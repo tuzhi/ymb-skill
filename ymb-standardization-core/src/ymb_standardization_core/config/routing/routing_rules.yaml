@@ -3746,3 +3746,114 @@
   reader_options:
     source_order: descending
   reader_id: openpyxl_grid
+- file_type: excel
+  bank: 未识别
+  account_type: 未知
+  series_family: query_account_debit_credit_biff
+  reader_id: openpyxl_grid
+  fingerprint:
+    identity:
+      any:
+      - '查询账号:'
+    metadata:
+      all:
+        application: BIFF/XLS
+        sheet: Sheet0
+    preamble_mapping:
+      '查询账号:': 本方账户
+      '户  名:': 本方名称
+    date_format:
+      any:
+      - yyyy-mm-dd hh:mm:ss
+    columns:
+      required:
+        '查询账号:': null
+        '户  名:': null
+        交易时间: 交易时间
+        借方发生额（支出）: 支出金额
+        贷方发生额（收入）: 收入金额
+        账户余额: 账户余额
+        对方账号: 对手账户
+        对方户名: 对手名称
+        摘要: 银行备注
+  reader_options:
+    drop_rows:
+    - any_values:
+      - 借方交易笔数
+  id: md5:6c985a7f9bf2c12071dd6d41694e4fc6
+- file_type: excel
+  bank: 赣州银行
+  account_type: 未知
+  series_family: ganzhou_history_transactions_biff
+  reader_id: openpyxl_grid
+  fingerprint:
+    identity:
+      any:
+      - 赣州银行历史交易流水
+    metadata:
+      all:
+        application: BIFF/XLS
+        sheet: 交易明细
+    preamble_mapping:
+      户名：: 本方名称
+      账号：: 本方账户
+    date_format:
+      any:
+      - yyyymmdd
+    columns:
+      required:
+        户名：: null
+        账号：: null
+        开户行：: null
+        交易日期: 交易日期
+        交易时间: 交易时间
+        收入金额: 收入金额
+        支出金额: 支出金额
+        账户余额: 账户余额
+        对方账户全称: 对手名称
+        对方账号: 对手账户
+        摘要: 银行备注
+        附言: 账户方附言
+  reader_options:
+    source_order: descending
+  id: md5:95475bdca9fe83bc60d83d582fda22e6
+- file_type: pdf
+  bank: 中国邮政储蓄银行
+  account_type: 未知
+  series_family: psbc_account_transaction_details_itext
+  reader_id: pdfplumber_table
+  fingerprint:
+    identity:
+      any:
+      - 中国邮政储蓄银行账户交易明细
+    metadata:
+      all:
+        Producer: iText 2.1.7 by 1T3XT; modified using iText® 5.5.8 ©2000-2015 iText
+          Group NV (AGPL-version)
+    preamble_extractors:
+    - field: 本方账户
+      pattern: 账号\s+(\d{12,})
+    - field: 本方名称
+      pattern: 户名\s+([^\r\n]+)
+    date_format:
+      any:
+      - yyyy-mm-dd hh:mm:ss
+    columns:
+      required:
+        交易日期: 交易日期
+        交易时间: 交易时间
+        起息日期: null
+        支出金额: 支出金额
+        收入金额: 收入金额
+        余额: 账户余额
+        对方账号: 对手账户
+        对方户名: 对手名称
+        对方行名: __对手开户行
+        用途: 账户方附言
+        附言: 账户方附言
+        摘要: 银行备注
+        交易流水: null
+        全局路由号: null
+  reader_options:
+    source_order: descending
+  id: md5:212b215e96890dfc607c8c13c0daf4bc

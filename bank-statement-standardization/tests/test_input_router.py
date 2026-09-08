@@ -871,8 +871,10 @@ class InputRouterTests(unittest.TestCase):
             self.assertNotIn("layout", fingerprint)
             self.assertNotIn("data", fingerprint)
             columns = fingerprint.get("columns") or {}
-            self.assertIsInstance(columns.get("all"), dict)
-            self.assertTrue(columns.get("all"))
+            # 新规则使用 required；all 仅作为已有模板的兼容形式。
+            self.assertEqual(len({"all", "required"} & columns.keys()), 1)
+            self.assertIsInstance(columns.get("required", columns.get("all")), dict)
+            self.assertTrue(columns.get("required", columns.get("all")))
 
     def test_excel_route_without_yaml_fingerprint_falls_back_to_generic(self):
         module = load_input_router()
