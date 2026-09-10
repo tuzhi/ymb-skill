@@ -287,6 +287,8 @@
     word_filters:
       stop_line_contains_any:
       - 重要提示
+      - 浙江庆元农村商业银行股份有限公司
+      - '................................................................'
       drop_words_below_page_bottom: 45
   reader_id: pdfplumber_coordinate_table
 - id: md5:b5ad819576751b0d960f59d297cc19ee
@@ -1064,6 +1066,9 @@
       end_markers:
       - Amount
     word_filters:
+      stop_line_contains_any:
+      - ————————————————————
+      - 1.交易流水验真
       drop_words_below_page_bottom: 45
     extract_mapping:
     - source: 对手信息
@@ -1607,6 +1612,11 @@
     row_anchor:
       column: 交易日期
       pattern: ^\d{4}[‑-]\d{2}[‑-]\d{2}$
+  reader_options:
+    word_filters:
+      stop_line_contains_any:
+      - 1、若单据要素打印
+      - 1、若单据要素打印
   reader_id: pdfplumber_coordinate_table
 - id: md5:736db5142663fe121ee00a19d869e2a9
   file_type: pdf
@@ -3913,3 +3923,39 @@
   reader_options:
     source_order: descending
   id: md5:212b215e96890dfc607c8c13c0daf4bc
+- id: md5:9616c4f6a1ceb0f7565a0d8088b8349c
+  file_type: pdf
+  bank: 赣州银行
+  account_type: 未知
+  fingerprint:
+    identity:
+      any:
+      - 赣州银行历史交易流水
+    preamble_extractors:
+    - field: 本方名称
+      pattern: 户名[:：]\s*(.+?)\s+账号[:：]
+    - field: 本方账户
+      pattern: 账号[:：]\s*(\d{8,})
+    columns:
+      required:
+        交易日期: 交易日期
+        收支: 收支方向
+        交易金额: 交易金额
+        账户余额: 账户余额
+        对手信息: 对手名称
+        附言/摘要: 银行备注
+    row_anchor:
+      column: 交易日期
+      pattern: ^20\d{2}-\d{2}-\d{2}$
+  reader_options:
+    word_filters:
+      drop_words_below_page_bottom: 50
+    extract_mapping:
+    - source: 对手信息
+      field: 对手账户
+      pattern: ^.*/([0-9*]+)\s*$
+    - source: 对手信息
+      field: 对手名称
+      pattern: /[0-9*]+\s*$
+      replacement: ''
+  reader_id: pdfplumber_coordinate_table

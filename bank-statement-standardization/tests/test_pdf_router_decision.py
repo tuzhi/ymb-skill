@@ -331,29 +331,6 @@ class PdfRouterDecisionTests(unittest.TestCase):
         self.assertIs(probe.call_args.args[0], pdf)  # Reader 仍接收原 PDF。
         self.assertEqual(page.extract_text(), "兴业银行水印交易明细")
 
-    def test_coordinate_boundaries_use_gap_between_header_boxes(self):
-        boundaries = coordinate_table._coordinate_boundaries(
-            841.875,
-            [316.23752, 385.46252, 495.78751],
-            header_spans=[
-                (316.23752, 379.23752),
-                (385.46252, 448.46252),
-                (495.78751, 513.78751),
-            ],
-        )
-
-        self.assertAlmostEqual(boundaries[1], 382.35002, places=5)
-        self.assertAlmostEqual(boundaries[2], 440.625015, places=5)
-
-    def test_coordinate_boundaries_use_header_centers_when_boxes_overlap(self):
-        boundaries = coordinate_table._coordinate_boundaries(
-            300,
-            [100, 170],
-            header_spans=[(100, 180), (170, 230)],
-        )
-
-        self.assertEqual(boundaries, [0, 170.0, 310])
-
     def test_pdf_reader_view_applies_yaml_filters_to_every_page(self):
         calls = []
 

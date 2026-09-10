@@ -1,6 +1,7 @@
 """pdfplumber_coordinate_table Reader。"""
 
 import re
+from bisect import bisect_left
 from statistics import median
 
 from ymb_standardization_core.readers.registry import FunctionPdfReader
@@ -10,6 +11,11 @@ from ymb_standardization_core.readers.pdf.common import (
     iter_pdf_pages,
 )
 from ymb_standardization_core.transforms import repeated_header_bottom
+from ymb_standardization_core.readers.pdf.coordinate_assignment import (
+    CoordinateAmbiguityError,
+    assign_coordinate_blocks,
+    split_merged_coordinate_block,
+)
 
 
 def _group_words_by_top(words):
@@ -127,48 +133,8 @@ def _coordinate_header(words, candidate_headers):
     return top, headers, starts, spans
 
 
-def _coordinate_boundaries(page_width, starts, header_spans=None):
-    if not header_spans or len(header_spans) != len(starts):
-        middle = [
-            (left + right) / 2
-            for left, right in zip(starts, starts[1:])
-        ]
-        return [0] + middle + [page_width + 10]
-
-    middle = []
-    for index, (left_span, right_span) in enumerate(
-        zip(header_spans, header_spans[1:]),
-    ):
-        left_x0, left_x1 = left_span
-        right_x0, right_x1 = right_span
-        left_width = max(0, left_x1 - left_x0)
-        right_width = max(0, right_x1 - right_x0)
-        gap = right_x0 - left_x1
-        if 0 <= gap <= min(left_width, right_width):
-            # 相邻表头形成可信窄缝时，使用两个文字框之间空隙的中点。
-            boundary = (left_x1 + right_x0) / 2
-        elif gap < 0:
-            # 表头框重叠时没有可靠空隙，退化为两个表头中心点的中点。
-            left_center = (left_x0 + left_x1) / 2
-            right_center = (right_x0 + right_x1) / 2
-            boundary = (left_center + right_center) / 2
-        else:
-            # 短表头会留下很宽的视觉空隙，不能用空隙中点代表真实列边界。
-            boundary = (starts[index] + starts[index + 1]) / 2
-        middle.append(boundary)
-    return [0] + middle + [page_width + 10]
-
-
-def _coordinate_index(x, boundaries, header_spans=None):
-    # 表头文字框是列的高置信核心区。正文文字起点若唯一落入某个表头范围，
-    # 优先归入该列，避免右对齐短文本越过“相邻表头起点中点”而落入下一列。
-    span_hits = [
-        index
-        for index, (left, right) in enumerate(header_spans or [])
-        if left <= x <= right
-    ]
-    if len(span_hits) == 1:
-        return span_hits[0]
+def _vertical_boundary_index(x, boundaries):
+    """真实竖线策略沿用物理分隔线，不使用表头间隙推测。"""
     for index in range(len(boundaries) - 1):
         if boundaries[index] <= x < boundaries[index + 1]:
             return index
@@ -571,7 +537,7 @@ def _extract_pdf_vertical_boundary_table_rows(pdf, candidate_headers, row_anchor
                 top = float(word.get("top", 0))
                 if not (start_top < top <= end_top):
                     continue
-                col = _coordinate_index(float(word.get("x0", 0)), boundaries)
+                col = _vertical_boundary_index(float(word.get("x0", 0)), boundaries)
                 if col is None or col >= len(cells):
                     continue
                 cells[col].append((top, float(word.get("x0", 0)), str(word.get("text") or "").strip()))
@@ -586,18 +552,19 @@ def _extract_pdf_vertical_boundary_table_rows(pdf, candidate_headers, row_anchor
 
 def _extract_pdf_coordinate_table_rows(
         pdf, candidate_headers, row_anchor=None, word_filters=None,
-        repeated_header=None, date_formats=None):
+        repeated_header=None, date_formats=None, column_mapping=None):
     """Recover visual tables whose text words have stable column coordinates."""
     all_rows = []
     output_headers = None
     output_starts = None
     output_spans = None
+    ambiguities = []
     row_anchor = row_anchor or {}
     merge_across_pages = (
         str(row_anchor.get("continuation") or "").strip()
         == "until_next_anchor_across_pages"
     )
-    for page in iter_pdf_pages(pdf.pages):
+    for page_number, page in enumerate(iter_pdf_pages(pdf.pages), 1):
         page_start = len(all_rows)
         words = _coordinate_page_words(page)
         header_top, page_headers, page_starts, page_spans = _coordinate_header(
@@ -632,11 +599,6 @@ def _extract_pdf_coordinate_table_rows(
         else:
             output_starts = starts
             output_spans = spans
-        boundaries = _coordinate_boundaries(
-            page.width,
-            starts,
-            header_spans=spans,
-        )
         first_anchor_top = min(
             (
                 float(word.get("top", 0))
@@ -680,30 +642,45 @@ def _extract_pdf_coordinate_table_rows(
                 row_anchor,
             )
         )
-        for index, (anchor_top, _word) in enumerate(anchors):
-            start_top, end_top = _coordinate_row_bounds(
-                index,
-                anchors,
-                body_top_min,
-                page.height,
-                row_anchor,
+        # 纵向边界保持原语义；每个词仅分组一次，避免每笔重复扫描整页。
+        row_bounds = [
+            _coordinate_row_bounds(i, anchors, body_top_min, page.height, row_anchor)
+            for i in range(len(anchors))
+        ]
+        row_ends = [end for _, end in row_bounds]
+        row_words = [[] for _ in anchors]
+        for word in body_words:
+            top = float(word.get("top", 0))
+            index = bisect_left(row_ends, top)
+            if index < len(row_bounds) and row_bounds[index][0] < top:
+                row_words[index].append(word)
+        for index, transaction_words in enumerate(row_words):
+            cells, unresolved = assign_coordinate_blocks(
+                transaction_words, headers, spans, page.width, column_mapping,
             )
-            cells = [[] for _ in headers]
-            for word in body_words:
-                top = float(word.get("top", 0))
-                if not (start_top < top <= end_top):
-                    continue
-                col = _coordinate_index(
-                    float(word.get("x0", 0)),
-                    boundaries,
-                    header_spans=spans,
-                )
-                if col is None or col >= len(cells):
-                    continue
-                cells[col].append((top, float(word.get("x0", 0)), str(word.get("text") or "").strip()))
+            # 普通页不访问字符层。只对跨列表头的粘连块尝试一次唯一间隙拆分。
+            merged_boxes = {tuple(item["bbox"]) for item in unresolved
+                            if item["reason"] == "enters_multiple_headers"}
+            if merged_boxes:
+                split_words = []
+                for word in transaction_words:
+                    box = tuple(float(word.get(k, 0)) for k in ("x0", "top", "x1", "bottom"))
+                    parts = split_merged_coordinate_block(word, getattr(page, "chars", []), spans) if box in merged_boxes else None
+                    split_words.extend(parts or [word])
+                if len(split_words) != len(transaction_words):
+                    cells, unresolved = assign_coordinate_blocks(
+                        split_words, headers, spans, page.width, column_mapping,
+                    )
+            ambiguities.extend({
+                **item, "page": page_number, "transaction_on_page": index + 1,
+            } for item in unresolved)
             row = [
-                _coordinate_cell_text(cell)
-                for cell_index, cell in enumerate(cells)
+                _coordinate_cell_text([
+                    (float(word.get("top", 0)), float(word.get("x0", 0)),
+                     str(word.get("text") or "").strip())
+                    for word in cell
+                ])
+                for cell in cells
             ]
             if row and row[0]:
                 all_rows.append(row)
@@ -718,6 +695,8 @@ def _extract_pdf_coordinate_table_rows(
                 output_headers or [],
                 date_formats,
             )
+    if ambiguities:
+        raise CoordinateAmbiguityError(ambiguities, all_rows)
     return all_rows if len(all_rows) > 1 else []
 
 
@@ -994,6 +973,7 @@ def read(pdf, options):
             word_filters=word_filters,
             repeated_header=options.get("repeated_header") or {},
             date_formats=options.get("date_formats") or [],
+            column_mapping=options.get("column_mapping") or {},
         )
     separator_rows = _extract_pdf_text_separator_table_rows(pdf) if not rows else []
     if separator_rows and (not rows or len(rows[0]) < len(separator_rows[0])):
@@ -1001,4 +981,13 @@ def read(pdf, options):
     return rows
 
 
-READER = FunctionPdfReader("pdfplumber_coordinate_table", read)
+class CoordinatePdfReader(FunctionPdfReader):
+    def probe(self, pdf, options):
+        # 模板识别不等于正文解析成功；probe 可看表头，正式 read 必须报告歧义。
+        try:
+            return super().probe(pdf, options)
+        except CoordinateAmbiguityError as exc:
+            return exc.rows[:21]
+
+
+READER = CoordinatePdfReader("pdfplumber_coordinate_table", read)
