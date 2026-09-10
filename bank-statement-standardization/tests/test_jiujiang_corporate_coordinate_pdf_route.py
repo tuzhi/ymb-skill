@@ -37,11 +37,23 @@ class JiujiangCorporateCoordinateTests(unittest.TestCase):
         self.assertEqual(source.rows[3][7], '中粮东海粮油工业（张家港）有限公司')
         self.assertEqual(source.rows[1][6], '10528301040009099')
         self.assertEqual(source.rows[1][9], 'S220020288076')
+
         with tempfile.TemporaryDirectory() as tmp:
             csv_path, _, _ = standardize.standardize(str(SAMPLE), out_dir=tmp)
             with open(csv_path, encoding='utf-8-sig', newline='') as stream:
                 rows = list(csv.DictReader(stream))
         self.assertEqual(len(rows), 393)
+        # 原先四处歧义均用原 PDF 的时间、金额和余额逐笔核对。
+        by_time = {r['交易时间']: r for r in rows}
+        expected = {
+            '2026-04-30 14:39:25': ('1000000.00', '1343921.98'),
+            '2026-04-13 16:35:30': ('1000000.00', '2738211.98'),
+            '2026-03-21 00:51:17': ('2.08', '69742.08'),
+            '2026-03-10 12:09:39': ('-100.00', '0.00'),
+        }
+        for timestamp, (amount, balance) in expected.items():
+            self.assertEqual(Decimal(by_time[timestamp]['交易金额']), Decimal(amount))
+            self.assertEqual(Decimal(by_time[timestamp]['账户余额']), Decimal(balance))
         self.assertEqual(sum(Decimal(r['收入金额'] or '0') > 0 for r in rows), 274)
         self.assertEqual(sum(Decimal(r['支出金额'] or '0') > 0 for r in rows), 119)
         self.assertEqual(sum(Decimal(r['收入金额'] or '0') for r in rows), Decimal('42105879.98'))
