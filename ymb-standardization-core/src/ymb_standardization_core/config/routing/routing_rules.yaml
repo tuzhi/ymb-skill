@@ -3959,3 +3959,88 @@
       pattern: /[0-9*]+\s*$
       replacement: ''
   reader_id: pdfplumber_coordinate_table
+# 江西农商 SimSun 版式：默认以首列坐标锚定正文，不配置 row_anchor，
+# 避免启用依赖显式 row_anchor 的竖线策略；白色图形线不参与此模板归列。
+- id: md5:5e6d5021cd9d3209166c6e6382f70721
+  file_type: pdf
+  bank: 江西农商银行
+  account_type: 个人
+  fingerprint:
+    identity:
+      any:
+      - 江西 农商银行交易流水
+    columns:
+      required:
+        户 名: 本方名称
+        账 号: 本方账户
+        起止日期: null
+        记账日期: 交易日期
+        交易金额(元): 交易金额
+        交易后余额(元): 账户余额
+        交易摘要: 银行备注
+        对方户名: 对手名称
+        对方账号: 对手账户
+    style:
+      all:
+      - text: 记账日期
+        font: SimSun
+      - text: 交易后余额(元)
+        font: SimSun
+    date_format:
+      any:
+      - yyyy-mm-dd
+    preamble_extractors:
+    - field: 本方名称
+      pattern: 户\s*名[:：]?\s*(.+?)\s*账\s*号[:：]
+    - field: 本方账户
+      pattern: 账\s*号[:：]?\s*([0-9*]+)
+  reader_options:
+    word_filters:
+      drop_words_below_page_bottom: 45
+      stop_line_contains_any:
+      - 借方总笔数
+      - 借方发生额累计
+      - 贷方总笔数
+      - 贷方发生额累计
+  reader_id: pdfplumber_coordinate_table
+- id: md5:96a5d6a5ca85d1557e806806fb1ce869
+  file_type: pdf
+  bank: 中国农业银行
+  account_type: 对公
+  fingerprint:
+    identity:
+      any:
+      - 账户历史明细
+    metadata:
+      all:
+        Producer: OpenPDF 1.3.32
+    style:
+      all:
+      - text: 账户历史明细
+        font: sjsong-18030
+        size_min: 13
+        size_max: 15
+    date_format:
+      any:
+      - yyyy-mm-dd hh:mm:ss
+    columns:
+      required:
+        交易时间: 交易时间
+        收入金额: 收入金额
+        支出金额: 支出金额
+        账户余额: 账户余额
+        对方账号: 对手账户
+        对方户名: 对手名称
+        对方开户行: __对手开户行
+        摘要: 银行备注
+    preamble_extractors:
+    - field: 本方名称
+      pattern: 户名[:：]\s*(.+?)\s+币种[:：]
+    - field: 本方账户
+      pattern: 账号[:：]\s*([0-9-]+)
+  reader_options:
+    source_order: ascending
+    drop_rows:
+    - any_values:
+      - 总收入笔数
+  reader_id: pdfplumber_table
