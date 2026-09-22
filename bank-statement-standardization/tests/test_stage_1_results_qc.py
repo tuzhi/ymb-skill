@@ -52,9 +52,11 @@ class StageOneResultsAndQCTest(unittest.TestCase):
                     route={"router_bank": "测试银行"}, recognized="测试银行",
                     frame=frame, repair_artifact={"sha256": "checksum"},
                     processed_flags={"repaired": True},
+                    unicode_recovery=[{"font_object": 154, "status": "recovered"}],
                 )
                 record = results["files"]["md5:test"]
                 self.assertEqual(record["relative_path"], "子目录/流水.pdf")
+                self.assertEqual(record["pdf_unicode_recovery"], [{"font_object": 154, "status": "recovered"}])
                 self.assertEqual(status, "BLOCKED" if blocked else "DONE")
                 if blocked:
                     remember.assert_not_called()
@@ -89,6 +91,7 @@ class StageOneResultsAndQCTest(unittest.TestCase):
                 "series_family": "test",
                 "router_bank": "测试银行",
                 "decision": "matched",
+                "pdf_unicode_recovery": [{"font_object": 154, "status": "recovered"}],
             },
         }
 
@@ -180,6 +183,7 @@ class StageOneResultsAndQCTest(unittest.TestCase):
             self.assertEqual(record["status"], "DONE")
             self.assertEqual(record["recognized_type"], "测试银行")
             self.assertEqual(record["record_count"], 1)
+            self.assertEqual(record["pdf_unicode_recovery"], [{"font_object": 154, "status": "recovered"}])
             self.assertNotIn("route_artifact", child.stages["stage_1_standardize"])
 
     def test_child_run_does_not_reuse_legacy_unmatched_raw_result(self):

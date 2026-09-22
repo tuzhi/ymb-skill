@@ -2019,6 +2019,8 @@ def standardize(path, out_dir=None, bank=None,
             "extract_mapping": route_info.get("extract_mapping", []),
             "identity_evidence": route_info.get("identity_evidence", []),
             "columns_evidence": route_info.get("columns_evidence", []),
+            **({"pdf_unicode_recovery": route_info["pdf_unicode_recovery"]}
+               if route_info.get("pdf_unicode_recovery") else {}),
             "ocr_supported": False,
             "ocr_used": False,
         },

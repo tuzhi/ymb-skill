@@ -1544,21 +1544,21 @@ class PdfRouterDecisionTests(unittest.TestCase):
         result = match_pdf_route(text, 1, 1, context={"date_patterns": ["yyyy-mm-dd"]})
 
         self.assertNotIn("parser", result)
-        self.assertEqual(result["fingerprint_id"], "md5:e6e38346900050e3619ef4d86ec20fb1")
+        self.assertEqual(result["fingerprint_id"], "md5:f1fd5f8f7cc78d3a67d34e0ff62b5d56")
         self.assertEqual(result["account_type"], "个人")
         self.assertEqual(result["decision"], "matched")
         self.assertEqual(result["bank"], "中国光大银行")
         self.assertEqual(result["preamble_extractors"], [
-            {"field": "本方名称", "pattern": r"客户姓名[:：]\s*([^\s]+)"},
-            {"field": "本方账户", "pattern": r"客户账号[:：]\s*(\d{8,})"},
+            {"field": "本方名称", "pattern": r"客[户戶⼾]姓名[:：]\s*([^\s]+)"},
+            {"field": "本方账户", "pattern": r"客[户戶⼾]账号[:：]\s*(\d{8,})"},
         ])
         self.assertEqual(result["extract_mapping"], [
             {
-                "source": "对手信息", "field": "对手账户",
+                "source": "Payment Receipt Account Information", "field": "对手账户",
                 "pattern": r"^.*?(?<!\d)(\d{12,})(?!\d).*$", "replacement": r"\1",
             },
             {
-                "source": "对手信息", "field": "对手名称",
+                "source": "Payment Receipt Account Information", "field": "对手名称",
                 "pattern": r"(?<!\d)\d{12,}(?!\d)", "replacement": "",
             },
         ])

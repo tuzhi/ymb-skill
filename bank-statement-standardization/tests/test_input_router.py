@@ -1017,7 +1017,8 @@ class InputRouterTests(unittest.TestCase):
         )
         self.assertEqual(
             result.route_info["word_filters"],
-            {"drop_words_below_page_bottom": 45},
+            {"stop_line_contains_any": ["————————————————————", "1.交易流水验真"],
+             "drop_words_below_page_bottom": 45},
         )
         self.assertEqual(result.route_info["metadata_evidence"]["Producer"], "openhtmltopdf.com")
         self.assertEqual(result.route_info["date_format_evidence"], ["yyyy-mm-dd hh:mm:ss"])

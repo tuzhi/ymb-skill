@@ -195,6 +195,7 @@ def _pdf_password_candidates(open_password):
 
 def _open_pdf(path, open_password=None):
     import pdfplumber
+    from .pdf.unicode_recovery import enable_unicode_recovery
     from pdfminer.pdfdocument import PDFPasswordIncorrect
     from pdfplumber.utils.exceptions import PdfminerException
 
@@ -202,7 +203,7 @@ def _open_pdf(path, open_password=None):
     for password in _pdf_password_candidates(open_password):
         try:
             open_kwargs = {"password": password} if password else {}
-            return pdfplumber.open(path, **open_kwargs)
+            return enable_unicode_recovery(pdfplumber.open(path, **open_kwargs))
         except (UnicodeEncodeError, PDFPasswordIncorrect) as exc:
             last_error = exc
             continue
@@ -217,7 +218,7 @@ def _open_pdf(path, open_password=None):
             raise
     if last_error:
         raise last_error
-    return pdfplumber.open(path)
+    return enable_unicode_recovery(pdfplumber.open(path))
 
 
 def read_pdf_rows(path, open_password=None, route_rules=None):
@@ -225,6 +226,8 @@ def read_pdf_rows(path, open_password=None, route_rules=None):
 
     返回 (preamble, rows, route_info)。preamble 供标准化层继续嗅探户名/账号。
     """
+    from .pdf.unicode_recovery import add_recovery_evidence
+
     with _open_pdf(path, open_password=open_password) as pdf:
         # 大多数正式导出文件的身份与表头都在首页。首页缓存由随后执行的
         # Reader 复用并释放；首页不能唯一命中时才逐页补充全文。
@@ -247,7 +250,7 @@ def read_pdf_rows(path, open_password=None, route_rules=None):
         # fingerprint 已定位但银行导出选项不完整时，保留路由证据交给阶段一 QC；
         # 不继续执行 Reader，避免将不完整格式误当成普通解析失败或可交付流水。
         if route_info.get("decision") == "matched_incomplete":
-            return preamble or "", [], route_info
+            return preamble or "", [], add_recovery_evidence(pdf, route_info)
 
         table_rows = _extract_pdf_rows_by_reader(
             reader_pdf,
@@ -298,6 +301,8 @@ def read_pdf_rows(path, open_password=None, route_rules=None):
                             "pdfplumber_line_table",
                         ),
                     }
+
+        route_info = add_recovery_evidence(pdf, route_info)
 
     if table_rows:
         preamble = _preamble_before_reader_header(preamble, table_rows[0])

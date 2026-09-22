@@ -273,6 +273,8 @@ def failure_route_summary(route_info):
         "metadata_evidence": compact_values(route.get("metadata_evidence")),
         "missing_required_columns": compact_values(route.get("missing_required_columns")),
         "routing_evidence": compact_structure(route.get("routing_evidence") or {}),
+        **({"pdf_unicode_recovery": compact_structure(route["pdf_unicode_recovery"])}
+           if route.get("pdf_unicode_recovery") else {}),
     }
 
 
@@ -1108,13 +1110,15 @@ class PipelineRunner:
     def _register_standardized_file(
         self, stage_results, processed, *, file_id, path, csv_path,
         row_count, route, recognized, frame=None, repair_artifact=None,
-        processed_flags=None,
+        processed_flags=None, unicode_recovery=None,
     ):
         """统一后置 QC、文件结果与内存数据登记；产物取得和内容校验由调用路径负责。"""
         record = {
             "name": os.path.basename(path),
             "relative_path": self.input_relative_path(path),
         }
+        if unicode_recovery:
+            record["pdf_unicode_recovery"] = unicode_recovery
         if self.run_file_qc(
             file_id, Q.AFTER_STAGE_1,
             {"path": path, "output": csv_path, "source_format_error": ""},
@@ -1326,6 +1330,7 @@ class PipelineRunner:
                         repair_artifact=(parent_record.get("repair_artifact") or {})
                         if parent_record.get("standardization_source") == "ai_repair" else None,
                         processed_flags={"reused": True},
+                        unicode_recovery=parent_record.get("pdf_unicode_recovery"),
                     )
                     reused.append(file_id)
                     reuse_succeeded = True
@@ -1370,6 +1375,7 @@ class PipelineRunner:
                     stage_results, processed, file_id=file_id, path=path,
                     csv_path=csv_path, row_count=row_count, route=route_summary,
                     recognized=recognized_type(report), frame=standardized,
+                    unicode_recovery=(report.get("文件画像") or {}).get("pdf_unicode_recovery"),
                 )
             except S.YamlRouteRequiredError as exc:
                 route = failure_route_summary(getattr(exc, "route_info", {}))

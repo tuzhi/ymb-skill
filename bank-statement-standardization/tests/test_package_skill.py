@@ -28,6 +28,9 @@ class PackageSkillTest(unittest.TestCase):
                 requirements = zf.read(
                     "bank-statement-standardization/requirements.txt"
                 ).decode("utf-8")
+                font_root = ("bank-statement-standardization/packages/ymb_standardization_core/"
+                             "ymb_standardization_core/config/pdf_fonts/")
+                font_manifest = json.loads(zf.read(font_root + "manifest.json"))
 
         self.assertIn(
             "bank-statement-standardization/packages/ymb_standardization_core/pyproject.toml",
@@ -48,6 +51,17 @@ class PackageSkillTest(unittest.TestCase):
             names,
         )
         self.assertIn("PyYAML>=6,<7", requirements)
+        self.assertIn("fonttools>=4.55,<5", requirements)
+        self.assertIn(
+            "bank-statement-standardization/packages/ymb_standardization_core/"
+            "ymb_standardization_core/config/pdf_fonts/manifest.json",
+            names,
+        )
+        self.assertEqual([item["id"] for item in font_manifest["references"]], ["120a51d2b14eb588:0"])
+        self.assertEqual(
+            {name for name in names if name.startswith(font_root) and name.endswith(".json.gz")},
+            {font_root + item["file"] for item in font_manifest["references"]},
+        )
         self.assertIn(
             "bank-statement-standardization/harness/repair_handoff.py",
             names,

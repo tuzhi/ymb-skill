@@ -184,7 +184,7 @@ python scripts/orchestrator.py run --folder "<某客户文件夹>"
 - **缺依赖报错 / Python 3.13 安装冲突**：在该客户端使用的 Python 环境里执行
   `python -m pip install -r requirements.txt`。若仍看到 `pandas==2.0.3`，说明客户端还在使用旧版技能包，
   需要重新导入新版。
-  （`pandas openpyxl xlrd pdfplumber`）。
+  （`pandas openpyxl xlrd pdfplumber fonttools`）。
 - **离线/内网环境**：确定性流水线全程本地运行、不联网；AI Repair 取决于宿主是否提供隔离会话。
 - **目录名因客户端而异**：上面的 `~/.kimi`、`~/.workbuddy`、`~/.openclaw` 为常见约定；
   若你的版本不同，以该客户端文档中「skills/技能/插件目录」为准，把整个目录原样拷进去即可——
@@ -214,3 +214,11 @@ python scripts/orchestrator.py run --folder "<某客户文件夹>"
 见 `测试验证报告.md`：已用 4 个真实客户案例（覆盖个人/对公、Excel/CSV/PDF、单列带符号/分列/方向+金额、
 分页小计、PDF 多行单元格、对手嵌备注等）端到端验证，合计 9420 笔交易，收支方向零冲突，
 余额连续性 93%–100%。
+
+## PDF 缺失字符映射补偿
+
+Reader 先使用 PDF 自带 ToUnicode；实际遇到缺项时，按当前 PDF 字体对象核验内嵌 cmap 或随包参考字体索引。只有全部已有映射通过验证，且缺项能唯一确定 Unicode（含同义兼容码位归一），才补充内存映射；保留原 PDF 和已有映射。
+
+参考资源来自 testdata1 字体枚举，当前随包仅提供 1 份 SimSun 5.23 压缩索引（约 2.43 MiB），已验证支持林尊国招行 PDF。其他字体正常 ToUnicode 读取保持不变。正常解码不加载索引，运行时不联网。补偿结果、未决候选、字体来源和校验数量写入文件结果的 `pdf_unicode_recovery`，子 Run 复用时保留。
+
+实现及支持范围见 [字体索引说明](../ymb-standardization-core/src/ymb_standardization_core/config/pdf_fonts/README.md)。最小验收为 `tests/test_pdf_unicode_recovery.py`、`tests/test_input_router.py`、`tests/test_stage_1_results_qc.py` 和 `tests/test_package_skill.py`。

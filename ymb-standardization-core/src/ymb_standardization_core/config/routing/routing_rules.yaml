@@ -1326,7 +1326,7 @@
       pattern: '^\s*(.*?)(?:\s+\d{8,})?\s*$'
       replacement: '\1'
   reader_id: pdfplumber_text_lines
-- id: md5:e6e38346900050e3619ef4d86ec20fb1
+- id: md5:f1fd5f8f7cc78d3a67d34e0ff62b5d56
   file_type: pdf
   bank: 中国光大银行
   account_type: 个人
@@ -1336,10 +1336,11 @@
       - 中国光大银行账户明细查询清单
       - Transaction Statement of China Everbright Bank
     preamble_extractors:
+    # 兼容原文“户”、康熙部首“⼾”及其 NFKC 结果“戶”，不改写 PDF 文本。
     - field: 本方名称
-      pattern: '客户姓名[:：]\s*([^\s]+)'
+      pattern: '客[户戶⼾]姓名[:：]\s*([^\s]+)'
     - field: 本方账户
-      pattern: '客户账号[:：]\s*(\d{8,})'
+      pattern: '客[户戶⼾]账号[:：]\s*(\d{8,})'
     date_format:
       any:
       - yyyy-mm-dd
@@ -1351,18 +1352,19 @@
         账户余额: 账户余额
         对手信息: 对手名称
         摘要: 银行备注
-        Trans Date: null
-        Trans Amt Dr: null
-        Trans Amt Cr: null
-        Account Balance: null
-        Payment Receipt Account Information: null
-        Abstract: null
+        # 英文表头稳定，兼容中文表头被 ToUnicode 映射为康熙部首的版本。
+        Trans Date: 交易日期
+        Trans Amt Dr: 支出金额
+        Trans Amt Cr: 收入金额
+        Account Balance: 账户余额
+        Payment Receipt Account Information: 对手名称
+        Abstract: 银行备注
   reader_options:
     extract_mapping:
-    - source: 对手信息
+    - source: Payment Receipt Account Information
       field: 对手账户
       pattern: '^.*?(?<!\d)(\d{12,})(?!\d).*$'
-    - source: 对手信息
+    - source: Payment Receipt Account Information
       field: 对手名称
       pattern: '(?<!\d)\d{12,}(?!\d)'
       replacement: ''
@@ -1817,6 +1819,35 @@
       pattern: ^收单入账$
       replacement: 广发银行股份有限公司
   reader_id: pdfplumber_coordinate_table
+- id: md5:b3d3cd2c6c73f0a1c4e0b1c43da31ca7
+  file_type: pdf
+  bank: 台州银行
+  account_type: 未知
+  reader_id: pdfplumber_table
+  fingerprint:
+    identity:
+      any:
+      - 台州银行交易明细
+    preamble_extractors:
+    - field: 本方名称
+      pattern: '户名[:：]\s*([^\s]+)'
+    - field: 本方账户
+      pattern: '账号[:：]\s*(\d+(?:-\d+)?)'
+    columns:
+      required:
+        交易时间: 交易时间
+        收入: 收入金额
+        支出: 支出金额
+        余额: 账户余额
+        对方账号: 对手账户
+        对方名称: 对手名称
+        摘要: 银行备注
+        附言: 账户方附言
+  reader_options:
+    source_order: descending
+    drop_rows:
+    - any_values:
+      - 汇总金额
 - id: md5:44234cb617e511603407cd1854cb8cb8
   file_type: pdf
   bank: 九江银行
