@@ -3364,7 +3364,8 @@
     date_order: ymd
     text_table:
       record_patterns:
-      - '^(?P<date>20\d{6})\s+(?P<trade_type>.*?)\s+(?P<currency>人民币)\s+(?P<amount>-?\d[\d,]*\.\d{2})\s+(?P<balance>-?\d[\d,]*\.\d{2})(?:\s+(?P<cp_account>(?:\d{4}\s+\*{4}\s+\*{3}|\d{8,}))\s+(?P<cp_name>.*))?$'
+      # 掩码账号前缀可能含英文字母，续行仍由原有后四位规则拼接。
+      - '^(?P<date>20\d{6})\s+(?P<trade_type>.*?)\s+(?P<currency>人民币)\s+(?P<amount>-?\d[\d,]*\.\d{2})\s+(?P<balance>-?\d[\d,]*\.\d{2})(?:\s+(?P<cp_account>(?:[A-Za-z0-9]{4}\s+\*{4}\s+\*{3}|\d{8,}))\s+(?P<cp_name>.*))?$'
       continuation_patterns:
       - pattern: '^(?P<account_suffix>\*\s+\d{4})(?:\s+(?P<name_suffix>.*))?$'
         append:

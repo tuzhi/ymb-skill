@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "scope": {
+    "dataset": "testdata1（磁盘 testdata）",
+    "matrix_runid": "20260910143201",
+    "pdf_records": 163,
+    "unique_pdfs": 161,
+    "pages": 5726
+  },
+  "font_families": [
+    "NSimSun",
+    "SimSun"
+  ],
+  "references": [
+    {
+      "id": "120a51d2b14eb588:0",
+      "families": [
+        "NSimSun",
+        "SimSun"
+      ],
+      "source": "downloaded_candidate",
+      "sha256": "120a51d2b14eb588700a21e15fc301f0ea55d7c1a4e1f3ae61db83b7c8d42cd6",
+      "version": 5.2299957275390625,
+      "face": 0,
+      "source_url": "https://github.com/PanDaDaTech/SimSun-TTC-Subsetter/blob/main/fonts/simsun.ttc",
+      "file": "120a51d2b14eb588-0.json.gz",
+      "index_sha256": "86baf5c42b8e9cae3f94e2c7037f249c6af9e143296bbe77204e2fb5fca21e90"
+    }
+  ]
+}
