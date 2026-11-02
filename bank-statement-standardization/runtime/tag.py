@@ -36,6 +36,8 @@ SCOPE = {
     "银行备注": ["银行备注"],
     "账户方附言": ["账户方附言"],
     "摘要或备注": ["银行备注", "账户方附言"],
+    # 仅由单条规则显式选择；不扩大既有“摘要或备注”的范围。
+    "银行备注|交易渠道": ["银行备注", "交易渠道"],
     "通用": ["对手名称", "银行备注", "账户方附言"],
 }
 # 命中字段可信度（对手户名最可信；备注/附言为不可信输入，置信下调）
@@ -194,7 +196,7 @@ def _is_alipay_rows(df):
 
 def match(row, direction, buckets):
     """单遍按优先级匹配（方向桶 + 通用桶已分别按优先级降序）。返回 (rule, 命中字段)。"""
-    fields = {f: str(row.get(f, "") or "") for f in ("对手名称", "银行备注", "账户方附言")}
+    fields = {f: str(row.get(f, "") or "") for f in ("对手名称", "银行备注", "账户方附言", "交易渠道")}
     for f in fields:
         if fields[f].lower() == "nan":
             fields[f] = ""
@@ -673,7 +675,7 @@ def _apply_transaction_relations(out_df):
 def _tag_text_columns(df):
     """一次构造规则匹配文本列，供后续 Series 掩码复用。"""
     fields = {}
-    for column in ("对手名称", "银行备注", "账户方附言"):
+    for column in ("对手名称", "银行备注", "账户方附言", "交易渠道"):
         values = df.get(column)
         if values is None:
             values = pd.Series("", index=df.index, dtype=object)
@@ -699,6 +701,7 @@ def _apply_rule_tags(df, directions, buckets):
         "对手名称": fields["对手名称"],
         "银行备注": fields["银行备注"],
         "账户方附言": fields["账户方附言"],
+        "交易渠道": fields["交易渠道"],
     })
     duplicated = signatures.duplicated()
     if duplicated.any():
@@ -711,13 +714,14 @@ def _apply_rule_tags(df, directions, buckets):
         unique_signatures = signatures
 
     unique_results = []
-    for direction, opponent, bank_memo, account_memo in unique_signatures.itertuples(
+    for direction, opponent, bank_memo, account_memo, channel in unique_signatures.itertuples(
         index=False, name=None,
     ):
         rule, hit_field = match({
             "对手名称": opponent,
             "银行备注": bank_memo,
             "账户方附言": account_memo,
+            "交易渠道": channel,
         }, direction, buckets)
         if rule is not None:
             unique_results.append({

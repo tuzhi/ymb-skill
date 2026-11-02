@@ -30,6 +30,48 @@ def stage3_frame(rows):
 
 
 class TagOptimizedTest(unittest.TestCase):
+    def test_tax_requires_business_evidence_and_respects_source(self):
+        """国库名称与业务证据结合；个人附言和普通渠道不能冒充税务业务。"""
+        cases = [
+            ("支出", "国家金库新余市渝水区支库", "", "票号", "实时扣收税款", "纳税"),
+            ("收入", "国家金库新余市渝水区支库", "", "", "增值税退税", "税收返还"),
+            ("收入", "郑杰", "", "交税金", "行内转入", None),
+            ("收入", "郑杰", "", "退税", "行内转入", None),
+            ("收入", "国家金库", "", "", "行内转入", None),
+            ("支出", "国家金库", "", "", "非税扣收税款", None),
+            ("收入", "个人", "行内转账", "", "手机银行", None),
+            ("支出", "美团金融服务", "商户消费", "", "零钱通", None),
+            ("收入", "经收银行", "增值税退税", "", "", "税收返还"),
+            ("支出", "经收银行", "扣收税款", "", "", "纳税"),
+            ("收入", "待报解预算收入", "电子退库[纳税人编码=123]", "", "", "税收返还"),
+            ("收入", "待报解预算收入", "非税电子退库[纳税人编码=123]", "", "", None),
+            ("收入", "国家金库", "", "", "实时扣收税款", None),
+            ("支出", "个人", "", "", "实时扣收税款", None),
+        ]
+        for grouped in (True, False):
+            buckets = load_rules(ROOT / "assets" / "tag_rules.csv")
+            if not grouped:
+                buckets.pop("__groups__")
+            for direction, opponent, memo, extra, channel, expected in cases:
+                with self.subTest(grouped=grouped, opponent=opponent, channel=channel, extra=extra):
+                    rule, _ = match({"对手名称": opponent, "银行备注": memo,
+                                     "账户方附言": extra, "交易渠道": channel}, direction, buckets)
+                    if expected:
+                        self.assertEqual(rule["L3"], expected)
+                    else:
+                        self.assertNotIn(rule["L3"] if rule else None, ("纳税", "税收返还", "类现金余额产品调拨", "销售收入"))
+
+    def test_tax_channel_participates_in_batch_cache(self):
+        frame = stage3_frame([{
+            "交易唯一编号": f"T{i}", "本方账户": "A", "对手名称": "国家金库",
+            "银行备注": "", "账户方附言": "", "交易渠道": channel,
+            "收入金额": 0, "支出金额": 100, "交易金额": -100,
+            "账户余额": 1000, "来源行号": i + 1,
+            "交易时间": pd.Timestamp("2026-07-13 16:51:59"),
+        } for i, channel in enumerate(["实时扣收税款", "网银", "实时扣收税款"])])
+        tagged, _ = tag_module.tag_dataframe(frame, ROOT / "assets" / "tag_rules.csv")
+        self.assertEqual(tagged["三级标签"].tolist(), ["纳税", "其他支出", "纳税"])
+
     def test_tag_dataframe_adds_tags_to_the_same_canonical_frame(self):
         frame = pd.DataFrame([{
             "交易唯一编号": "TX-1",
