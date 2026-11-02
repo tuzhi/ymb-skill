@@ -1904,7 +1904,7 @@
         对手姓名CounterParty: 对手名称
         对手账号OpponentAccount: 对手账户
         交易摘要Summary: 账户方附言
-- id: md5:18cd1e83f703a76a2c83a791160a8eb9
+- id: md5:5cdffc26e2b00c8a3e151b192d7a103d
   file_type: pdf
   bank: 上海浦东发展银行
   account_type: 对公
@@ -1912,7 +1912,9 @@
     metadata:
       all:
         Creator: JasperReports Library version 6.12.2-75c5e90a222ab406e416cbf590a5397028a52de3
-        Producer: iText 2.1.7 by 1T3XT
+        Producer:
+        - iText 2.1.7 by 1T3XT
+        - OpenPDF 1.3.30
     identity:
       any:
       - 上海浦东发展银行电子对账单
@@ -4076,3 +4078,68 @@
     - any_values:
       - 总收入笔数
   reader_id: pdfplumber_table
+- id: md5:21f6487be07bf5e259957d8eff16fc0e
+  file_type: pdf
+  bank: 浙商银行
+  account_type: 对公
+  reader_id: pdfplumber_table
+  fingerprint:
+    identity:
+      any:
+      - 浙商银行客户明细（清单式）
+    preamble_extractors:
+    - field: 本方名称
+      pattern: '户名[:：]\s*([^\n]+)'
+    - field: 本方账户
+      pattern: '账号[:：]\s*([0-9*]+)'
+    columns:
+      required:
+        序号: null
+        交易时间: 交易时间
+        摘要: 银行备注
+        凭证种类: null
+        凭证号: null
+        发生金额（元）: 交易金额
+        交易后余额（元）: 账户余额
+        对方名称: 对手名称
+        对方账号: 对手账户
+        对方开户行: __对手开户行
+        用途/附言: 账户方附言
+  reader_options:
+    source_order: descending
+- id: md5:61f24112270d3f92177d81910adae2ed
+  file_type: excel
+  bank: 中国民生银行
+  account_type: 对公
+  series_family: cmbc_corporate_detail_biff
+  reader_id: openpyxl_grid
+  fingerprint:
+    identity:
+      any:
+      - '开户机构
+
+        中国民生银行'
+    metadata:
+      all:
+        application: BIFF/XLS
+        sheet: 明细对账单
+    preamble_mapping:
+      账户名称: 本方名称
+      账号: 本方账户
+    columns:
+      required:
+        账户名称: null
+        开户机构: null
+        借方累计笔数: null
+        贷方累计笔数: null
+        交易时间: 交易时间
+        交易流水号: null
+        借方发生额: 支出金额
+        贷方发生额: 收入金额
+        账户余额: 账户余额
+        凭证号: null
+        客户附言: 账户方附言
+        对方账号: 对手账户
+        对方账号名称: 对手名称
+        对方开户行: __对手开户行
+        银行附言: 银行备注

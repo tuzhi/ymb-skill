@@ -38,6 +38,7 @@ htmlcov/
 .codegraph/
 
 # Runtime outputs
+/artifacts/
 tmp/
 runs/
 output/

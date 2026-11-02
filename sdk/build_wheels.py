@@ -240,6 +240,7 @@ __all__ = [
             "openpyxl>=3.1.5,<4",
             "xlrd>=2.0.2,<3",
             "pdfplumber>=0.11.5,<0.12",
+            "fonttools>=4.55,<5",
             "msoffcrypto-tool>=5.4,<6",
             "PyYAML>=6,<7",
         ),
@@ -250,7 +251,7 @@ __all__ = [
                 "references/*.md",
                 "harness/protocols/v1/*.json",
             ],
-            "ymb_standardization_core": ["config/routing/*"],
+            "ymb_standardization_core": ["config/routing/*", "config/pdf_fonts/*"],
         },
     )
 

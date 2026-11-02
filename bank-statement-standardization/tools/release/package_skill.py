@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """把平台 Skill 和可选 WorkBuddy 专家打包成 .zip 归档。
 
-归档写入 <skill_dir>/dist，并以 skill 目录作为 zip 顶层目录。
+归档统一写入项目根目录 dist，并以 skill 目录作为 zip 顶层目录。
 源码测试、运行产物、原始流水、独立工具、dist 目录和本打包脚本自身会被排除。
 """
 import argparse
@@ -143,7 +143,7 @@ def package_skill(skill_dir, output=None, platform=None):
     if output:
         archive = Path(output).resolve()
     else:
-        dist_dir = root / "dist"
+        dist_dir = root.parent / "dist"
         dist_dir.mkdir(exist_ok=True)
         archive = dist_dir / f"{root.name}.zip"
     archive.parent.mkdir(parents=True, exist_ok=True)
@@ -263,8 +263,8 @@ def main():
 
     selected_root = Path(args.skill_dir).resolve()
     if selected_root == default_root and not args.output:
-        archives = package_harness_skills(default_root.parent, default_root / "dist")
-        archives += (package_workbuddy_expert(default_root.parent, default_root / "dist"),)
+        archives = package_harness_skills(default_root.parent, default_root.parent / "dist")
+        archives += (package_workbuddy_expert(default_root.parent, default_root.parent / "dist"),)
     else:
         archives = (package_skill(args.skill_dir, output=args.output),)
     for archive in archives:

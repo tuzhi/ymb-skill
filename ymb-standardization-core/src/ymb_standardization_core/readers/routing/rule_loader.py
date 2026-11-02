@@ -223,8 +223,9 @@ def _match_metadata(expected, context):
     hits = {}
     for key, value in expected.items():
         actual_value = str(actual.get(key, "") or "")
-        expected_value = str(value or "")
-        if actual_value != expected_value:
+        # 单值保持精确匹配；列表用于同模板多个已验证生成器版本。
+        allowed = value if isinstance(value, list) else [value]
+        if actual_value not in [str(item or "") for item in allowed]:
             return {}
         hits[key] = actual_value
     return hits

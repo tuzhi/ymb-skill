@@ -51,6 +51,12 @@ class SdkWheelTests(unittest.TestCase):
                 runner = archive.read(
                     "ymb_statement_standardization/runtime/runner.py"
                 ).decode("utf-8")
+                # 字体补偿必须随 SDK 分发索引和依赖，不能依赖开发机环境。
+                self.assertIn("ymb_standardization_core/config/pdf_fonts/manifest.json", files)
+                self.assertTrue(any(name.endswith(".json.gz") and "/pdf_fonts/" in name for name in files))
+                metadata_name = next(name for name in files if name.endswith(".dist-info/METADATA"))
+                metadata = archive.read(metadata_name).decode("utf-8").lower()
+                self.assertIn("requires-dist: fonttools", metadata)
                 self.assertIn(
                     "from ymb_statement_standardization.runtime import deliverable",
                     runner,
