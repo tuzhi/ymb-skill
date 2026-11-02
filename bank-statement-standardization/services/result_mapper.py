@@ -66,6 +66,8 @@ def _file_results(
             "file_name": str(record.get("name") or ""),
             "status": str(record.get("status") or ""),
             "record_count": int(record.get("record_count") or 0),
+            "owner_name": record.get("owner_name") or None,
+            "owner_account": record.get("owner_account") or None,
             "route": {
                 "fingerprint_id": str(route.get("fingerprint_id") or ""),
                 "reader_id": str(route.get("reader_id") or ""),

@@ -427,6 +427,8 @@ class StatementServiceTests(unittest.TestCase):
                             "relative_path": "流水.xlsx",
                             "status": "DONE",
                             "record_count": 42,
+                            "owner_name": "测试企业",
+                            "owner_account": "0012345678",
                         },
                     },
                 },
@@ -454,6 +456,8 @@ class StatementServiceTests(unittest.TestCase):
             self.assertEqual(result.stages["stage_1"]["status"], "DONE")
             self.assertEqual(result.file_results[0]["file_id"], "md5:test")
             self.assertEqual(result.file_results[0]["record_count"], 42)
+            self.assertEqual(result.file_results[0]["owner_name"], "测试企业")
+            self.assertEqual(result.file_results[0]["owner_account"], "0012345678")
             self.assertEqual(result.qc_client["status"], "PASS")
             self.assertEqual(result.next_action, "DELIVER")
             self.assertFalse(result.dataset)

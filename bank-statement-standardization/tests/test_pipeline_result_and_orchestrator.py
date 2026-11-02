@@ -920,6 +920,30 @@ class PipelineResultAndOrchestratorTest(unittest.TestCase):
             integrate.assert_not_called()
             self.assertEqual(len(runner.standardized_frames), 1)
 
+    def test_stage_2_attaches_owners_by_output_path_not_file_name(self):
+        runner = runner_runtime.PipelineRunner.__new__(runner_runtime.PipelineRunner)
+        runner.run_dir = "/run"
+        runner.args = SimpleNamespace(client="客户")
+        runner.work_dir = lambda: "/run/work"
+        runner.load_stage_1_routes = lambda: {}
+        paths = ["/run/a/same.csv", "/run/b/same.csv"]
+        runner.standardized_paths_from_results = lambda: paths
+        runner.standardized_frames = {p: {"path": p, "frame": pd.DataFrame()} for p in paths}
+        records = {"files": {
+            "id-a": {"name": "流水.pdf", "status": "DONE", "output": "a/same.csv"},
+            "id-b": {"name": "流水.pdf", "status": "DONE", "output": "b/same.csv"},
+        }}
+        runner.load_stage_1_results = lambda: records
+        runner.write_stage_1_results = lambda value: None
+        report = {"客户整合概览": {"整合交易数": 0, "整合账户数": 2}, "文件主体": {
+            paths[0]: {"owner_name": "甲", "owner_account": "00123456"},
+            paths[1]: {"owner_name": "乙", "owner_account": "00987654"},
+        }}
+        with patch.object(runner_runtime.I, "integrate_context_memory", return_value=(pd.DataFrame(), report)):
+            runner.stage_2_integrate()
+        self.assertEqual(records["files"]["id-a"]["owner_name"], "甲")
+        self.assertEqual(records["files"]["id-b"]["owner_account"], "00987654")
+
     def test_stage_3_checks_input_output_row_count_inside_program(self):
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)

@@ -28,6 +28,19 @@ def transfer(tx_id, own_name, own_account, opponent_name, opponent_account,
 
 
 class IntegrateQualityTests(unittest.TestCase):
+    def test_file_owner_fields_handles_missing_conflicts_and_masked_accounts(self):
+        self.assertEqual(integrate.file_owner_fields(pd.DataFrame()),
+                         {"owner_name": None, "owner_account": None})
+        frame = pd.DataFrame({"本方名称": ["甲公司", "", "甲公司"],
+                              "本方账户": ["6217***3794", None, "6217***3794"]})
+        self.assertEqual(integrate.file_owner_fields(frame),
+                         {"owner_name": "甲公司", "owner_account": "6217***3794"})
+        frame.loc[1] = ["乙公司", "622200000"]
+        self.assertEqual(integrate.file_owner_fields(frame),
+                         {"owner_name": None, "owner_account": None})
+        self.assertIsNone(integrate.file_owner_fields(pd.DataFrame(
+            {"本方账户": ["未识别账户#1"]}))["owner_account"])
+
     def test_alipay_distinct_trade_orders_are_not_auto_deduplicated(self):
         rows = []
         for source, order_id in [("支付宝-a.pdf", "ORDER-1"), ("支付宝-b.pdf", "ORDER-2")]:

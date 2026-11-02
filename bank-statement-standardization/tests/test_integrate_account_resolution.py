@@ -44,6 +44,19 @@ def transaction(source, account, time, balance, opponent="测试对手", opponen
 
 
 class BatchAccountResolutionTests(unittest.TestCase):
+    def test_file_owners_survive_completion_and_duplicate_removal(self):
+        rows = [transaction(source, "62170001", "2026-01-01 10:00:00", "1100.00")
+                for source in ("甲.pdf", "乙.pdf")]
+        rows[1]["本方名称"] = ""
+        inputs = [{"path": f"/inputs/{i}/same.csv", "name": "same.csv",
+                   "frame": pd.DataFrame([row])} for i, row in enumerate(rows)]
+        result, report = integrate.integrate("客户", [], memory_inputs=inputs, persist=False)
+        self.assertEqual(len(result), 1)
+        self.assertEqual(report["文件主体"], {
+            f"/inputs/{i}/same.csv": {"owner_name": NAME, "owner_account": "62170001"}
+            for i in range(2)
+        })
+
     def test_memory_integration_preserves_composite_source_row(self):
         row = transaction(
             "江西赣驰2026年流水(2).xls",

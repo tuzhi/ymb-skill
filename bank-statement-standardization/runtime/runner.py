@@ -1137,7 +1137,8 @@ class PipelineRunner:
                 record.update(standardization_source="ai_repair", repair_artifact=dict(repair_artifact))
         stage_results["files"][file_id] = record
         if record["status"] == DONE:
-            self.remember_standardized_frame(file_id, csv_path, frame)
+            frame = self.remember_standardized_frame(file_id, csv_path, frame)
+            record.update(I.file_owner_fields(frame))
             processed.append({"input": path, "csv": csv_path, "rows": row_count,
                               **(processed_flags or {})})
         return record["status"]
@@ -1526,6 +1527,13 @@ class PipelineRunner:
             )
         self.integrated_transactions = integrated
         self.integration_report = report
+        # 每个 file_id 对应自己的标准化产物，名称相同也不会串户。
+        results = self.load_stage_1_results()
+        for record in results["files"].values():
+            if record.get("status") == DONE and record.get("output"):
+                output = os.path.abspath(os.path.join(self.run_dir, record["output"]))
+                record.update(report.get("文件主体", {}).get(output, {}))
+        self.write_stage_1_results(results)
         return StageResult("stage_2_integrate", {
             "integrated_rows": integrated_rows,
             "accounts": overview["整合账户数"],

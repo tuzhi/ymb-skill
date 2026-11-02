@@ -51,6 +51,8 @@
       "file_name": "hqmx_20260729110506.pdf",
       "status": "DONE",
       "record_count": 307,
+      "owner_name": "示例客户B",
+      "owner_account": "6217***********3794",
       "route": {
         "fingerprint_id": "md5:6c51495092e9abac017b130c6e41991d",
         "reader_id": "pdfplumber_table",
@@ -86,6 +88,8 @@
       "file_name": "交通银行交易流水(申请时间2026年07月21日16时08分08秒).pdf",
       "status": "DONE",
       "record_count": 2930,
+      "owner_name": "示例客户A",
+      "owner_account": "6222***********3560",
       "route": {
         "fingerprint_id": "md5:fa649447a118b2028758eb29b8dd0401",
         "reader_id": "pdfplumber_table",

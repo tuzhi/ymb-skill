@@ -1912,6 +1912,21 @@ def account_index(df):
     return idx
 
 
+def file_owner_fields(frame):
+    """文件内身份字段只返回唯一非空值；未知、虚拟账号和冲突值返回 None。"""
+    result = {}
+    for source, target in (("本方名称", "owner_name"), ("本方账户", "owner_account")):
+        values = {_clean_text(v) for v in frame.get(source, pd.Series(dtype=str))}
+        values = {v for v in values if v.lower() not in {"", "nan", "none", "unknown", "未知", "未识别"}}
+        if source == "本方账户":
+            # 不把用于内部归并的虚拟账号暴露为客户真实账号。
+            if any(_is_unknown_account(v) for v in values):
+                result[target] = None
+                continue
+        result[target] = next(iter(values)) if len(values) == 1 else None
+    return result
+
+
 def integrate(
     customer,
     paths,
@@ -1944,6 +1959,12 @@ def integrate(
     account_resolution = finalize_account_resolution_report(df, account_resolution)
     balance_series = finalize_series_report(df, balance_series)
     unknown_pairing = finalize_pair_report(df, unknown_pairing)
+
+    # 在去重前保留每个输入的身份；使用完整产物路径，禁止按来源文件名关联。
+    file_owners = {
+        path: file_owner_fields(rows)
+        for path, rows in df.groupby("__源标准化文件路径", sort=False)
+    }
 
     # 同名 PDF 与 XLS/XLSX 先逐笔对齐；再折叠同一明确账户跨文件的精确重叠区间；
     # 最后继续处理内容指纹完全一致的重复导入。
@@ -2041,6 +2062,7 @@ def integrate(
             "整体质量评分": score,
         },
         "账户索引": accts,
+        "文件主体": file_owners,
         "整合策略": {
             "同账号元数据补全": "相同明确账号且名称/银行候选唯一时，只补空值，不覆盖冲突值",
             "双未知账号配对": "两个来源核心交易重合率≥90%、至少3笔、银行和账户类型不冲突且候选唯一时，"
