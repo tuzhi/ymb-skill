@@ -1,0 +1,116 @@
+{
+ "_说明": "虚构示例（不良90+、等额本息部分逾期已加速、自然人+法人保证人、即期压降10%降价3个百分点）。复制后改名为“客户名_case.json”再填写；金额取带当日系统时间水印的贷后截图数。",
+ "meta": {
+  "file_date": "2026-07-28",
+  "mode": "诉讼调解"
+ },
+ "agent": {
+  "name": "测试代理人",
+  "id_no": "360103199001010022",
+  "phone": "13800000000",
+  "authority": "特别授权"
+ },
+ "borrower": {
+  "name": "测试借款人甲",
+  "id_no": "360100198503150013",
+  "phone": "13900000001",
+  "address": "江西省南昌市测试路1号"
+ },
+ "guarantors": [
+  {
+   "name": "测试保证人乙",
+   "id_no": "36010019870611002X",
+   "phone": "13900000002",
+   "address": "江西省南昌市测试路1号",
+   "guarantee_type": "连带责任保证"
+  },
+  {
+   "name": "测试商贸有限公司",
+   "kind": "法人",
+   "uscc": "91360100MA00TE5X1L",
+   "address": "江西省南昌市测试路2号",
+   "legal_rep": "测试借款人甲",
+   "legal_rep_title": "执行董事",
+   "guarantee_type": "连带责任保证"
+  }
+ ],
+ "loan": {
+  "contract_no": "裕民银行PHCX4惠借字第20250315-009号",
+  "sign_date": "2025-03-15",
+  "amount": 600000,
+  "disburse_date": "2025-03-15",
+  "start": "2025-03-15",
+  "end": "2027-03-14",
+  "rate": 0.072,
+  "repay_method": "等额本息，按月还款",
+  "clauses": {
+   "rate": "第一条",
+   "repay": "第一条",
+   "penalty": "第八条第二款第五项",
+   "dispute": "第十一条"
+  }
+ },
+ "guarantee": {
+  "contract_no": "裕民银行PHCX4保字第20250315-009号",
+  "sign_date": "2025-03-15"
+ },
+ "status": {
+  "cutoff": "2026-07-20",
+  "principal": 330000,
+  "interest_due": 9800,
+  "interest_accrued": 0,
+  "penalty": 789.6,
+  "overdue_interest": 1579.2,
+  "paid_principal": 270000,
+  "paid_interest": 30000,
+  "overdue_since": "2026-03-15",
+  "overdue_days": 127,
+  "classification": "次级",
+  "acceleration": {
+   "date": "2026-07-20",
+   "basis": "合同约定",
+   "clause": "第八条第二款第一项"
+  },
+  "overdue_items": [
+   {
+    "due": "2026-03-15",
+    "amount": 24000
+   },
+   {
+    "due": "2026-04-15",
+    "amount": 24000
+   },
+   {
+    "due": "2026-05-15",
+    "amount": 24000
+   },
+   {
+    "due": "2026-06-15",
+    "amount": 24000
+   },
+   {
+    "due": "2026-07-15",
+    "amount": 24000
+   }
+  ]
+ },
+ "claims": {
+  "realization_costs": true,
+  "costs_detail": "律师费5000元"
+ },
+ "plan": {
+  "start": "2026-09-01",
+  "periods": 36,
+  "rate": 0.042,
+  "paydown": 33000,
+  "principal_schedule": {
+   "monthly": 5000,
+   "annual": 50000,
+   "annual_every": 12
+  },
+  "interest_mode": "monthly"
+ },
+ "econ": {
+  "guarantor_recovery": 150000
+ }
+}

@@ -1,0 +1,124 @@
+{
+ "_说明": "虚构示例：本金未到期已欠息、利息后置约期、本金到期后至约期办理日产生罚息（案例二模式）。复制改名后按合同与系统截图填写。",
+ "meta": {
+  "court": "南昌市红谷滩区人民法院",
+  "file_date": "2026-10-20",
+  "mode": "诉讼调解",
+  "banner": "【虚构示例】"
+ },
+ "agent": {
+  "name": "测试代理人",
+  "id_no": "360103199001010022",
+  "phone": "13800000000",
+  "title": "银行员工",
+  "authority": "特别授权",
+  "service_address": "南昌市红谷滩新区锦江路99号商联中心"
+ },
+ "borrower": {
+  "name": "测试借款人丁",
+  "kind": "自然人",
+  "ethnicity": "汉",
+  "id_no": "360100198003150025",
+  "phone": "13900000004",
+  "address": "江西省南昌市测试路4号",
+  "residence": "同上"
+ },
+ "guarantors": [
+  {
+   "name": "测试保证人戊",
+   "kind": "自然人",
+   "role": "保证人",
+   "guarantee_type": "连带责任保证",
+   "ethnicity": "汉",
+   "id_no": "360100198206110031",
+   "phone": "13900000005",
+   "address": "江西省南昌市测试路4号",
+   "capacity_issue": "示例：保证人健康原因可能影响行为能力"
+  }
+ ],
+ "loan": {
+  "contract_no": "裕民银行PHCX4惠借字第20251120-001号",
+  "contract_name": "《江西裕民银行个人借款合同》",
+  "sign_date": "2025-11-20",
+  "amount": 1500000,
+  "disbursed": 1500000,
+  "disburse_date": "2025-11-20",
+  "start": "2025-11-20",
+  "end": "2026-11-19",
+  "rate": 0.065,
+  "rate_type": "固定利率",
+  "repay_method": "按月付息，到期还本",
+  "penalty_uplift": 0.5,
+  "misuse_uplift": 1.0,
+  "clauses": {
+   "rate": "第一条",
+   "repay": "第一条",
+   "penalty": "第八条第二款第五项",
+   "dispute": "第十一条"
+  }
+ },
+ "guarantee": {
+  "contract_no": "裕民银行PHCX4保字第20251120-001号",
+  "contract_name": "《江西裕民银行保证合同》",
+  "sign_date": "2025-11-20",
+  "period": "为主债务履行期届满之日起三年",
+  "liability_clause": "第六条"
+ },
+ "collateral": null,
+ "status": {
+  "cutoff": "2026-10-19",
+  "principal": 1500000,
+  "interest_due": 0,
+  "interest_accrued": null,
+  "interest_settled_through": "2026-09-20",
+  "penalty": 0,
+  "overdue_interest": 24916.67,
+  "compound_interest": 0,
+  "other_fees": 0,
+  "paid_principal": 0,
+  "paid_interest": 57416.67,
+  "paid_penalty": 0,
+  "interest_paid_through": "2026-06-20",
+  "overdue_since": "2026-07-20",
+  "overdue_days": 91,
+  "classification": "次级",
+  "inability_statement_date": "2026-10-20",
+  "acceleration": {
+   "date": "2026-10-20",
+   "basis": "合同约定+预期违约",
+   "clause": "第八条第二款第一项"
+  },
+  "other_litigation": "示例：借款人涉他案诉讼、账户被冻结",
+  "negative_list": [],
+  "transferred_to_special_assets": false,
+  "written_off": false,
+  "related_party": false
+ },
+ "claims": {
+  "realization_costs": false,
+  "preservation": true,
+  "pre_preservation": false
+ },
+ "plan": {
+  "start": "2026-12-21",
+  "periods": 36,
+  "rate": 0.065,
+  "paydown": 0,
+  "collected_at_signing": 0,
+  "principal_schedule": {
+   "monthly": 30000
+  },
+  "interest_mode": "deferred",
+  "carry_overdue_interest": true,
+  "waive": {
+   "interest": false,
+   "penalty": true
+  }
+ },
+ "econ": {
+  "guarantor_recovery": 0,
+  "collateral_value": 0,
+  "collateral_rate": 0,
+  "fixed_fees": 0
+ }
+}

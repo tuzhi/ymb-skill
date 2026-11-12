@@ -1,14 +1,19 @@
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.core.JsonGenerator;
 
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Path;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
+import java.util.zip.ZipOutputStream;
 
 /**
  * Python StandardizationResult 的 Java 对接 DTO（Java 17，依赖 jackson-databind 2.x）。
@@ -81,11 +86,65 @@ public class StandardizationResult {
         return dataset;
     }
 
-    private static <T> T readArchive(Path path, String memberName, Class<T> type) throws IOException {
+    /** 对应 Python result.write_dataset：只写六张表，默认成员名 dataset.json。 */
+    public Path write_dataset(Path path) throws IOException {
+        return write_dataset(path, dataset, "dataset.json");
+    }
+
+    public Path write_dataset(Path path, String memberName) throws IOException {
+        return write_dataset(path, dataset, memberName);
+    }
+
+    /** 已有独立 dataset 时，无需构造完整的 StandardizationResult。 */
+    public static Path write_dataset(Path path, StandardizationDataset dataset) throws IOException {
+        return write_dataset(path, dataset, "dataset.json");
+    }
+
+    /**
+     * 直接将 JSON 编码到 ZIP 输出流，不构造完整 JSON 字符串或字节数组。
+     * DTO 本身仍驻留内存。先写同目录临时文件，写入失败不覆盖原文件。
+     */
+    public static Path write_dataset(Path path, StandardizationDataset dataset, String memberName)
+            throws IOException {
+        validateMemberName(memberName);
+        if (dataset == null) {
+            throw new IOException("dataset 不能为空");
+        }
+        dataset.validate();
+        Path destination = path.toAbsolutePath().normalize();
+        Files.createDirectories(destination.getParent());
+        Path temporary = Files.createTempFile(destination.getParent(), ".dataset-", ".tmp");
+        try {
+            try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(temporary))) {
+                zip.putNextEntry(new ZipEntry(memberName));
+                try (JsonGenerator json = MAPPER.getFactory().createGenerator(zip)) {
+                    // JSON 编码器关闭时只刷新数据，由外层 ZIP 完成成员及目录写入。
+                    json.disable(JsonGenerator.Feature.AUTO_CLOSE_TARGET);
+                    MAPPER.writeValue(json, dataset);
+                }
+                zip.closeEntry();
+            }
+            try {
+                Files.move(temporary, destination, StandardCopyOption.ATOMIC_MOVE,
+                        StandardCopyOption.REPLACE_EXISTING);
+            } catch (AtomicMoveNotSupportedException unsupported) {
+                Files.move(temporary, destination, StandardCopyOption.REPLACE_EXISTING);
+            }
+            return destination;
+        } finally {
+            Files.deleteIfExists(temporary);
+        }
+    }
+
+    private static void validateMemberName(String memberName) throws IOException {
         if (memberName == null || memberName.isBlank() || memberName.contains("/")
                 || memberName.contains("\\") || memberName.equals(".") || memberName.equals("..")) {
             throw new IOException("member_name 必须是 ZIP 根目录下的单个文件名");
         }
+    }
+
+    private static <T> T readArchive(Path path, String memberName, Class<T> type) throws IOException {
+        validateMemberName(memberName);
         try (ZipFile zip = new ZipFile(path.toFile())) {
             List<ZipEntry> matches = new ArrayList<>();
             zip.stream().filter(entry -> memberName.equals(entry.getName())).forEach(matches::add);

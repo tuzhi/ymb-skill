@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sutiao-complaint-drafting"
+version = "0.1.0"
+description = "惠裕贷诉调起诉状、还款方案及配套文书生成与校验工具。"
+readme = "README.md"
+requires-python = ">=3.11,<3.12"
+dependencies = [
+  "python-docx>=1.1,<2",
+  "openpyxl>=3.1.5,<4",
+]
+
+[tool.setuptools]
+py-modules = []
