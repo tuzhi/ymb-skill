@@ -26,6 +26,7 @@ from services import (  # noqa: E402
     BalanceCheckDTO,
     DailyBalanceDTO,
     FieldDistributionDTO,
+    FileResultDTO,
     InputFile,
     LabelDistributionDTO,
     ReviewItemDTO,
@@ -349,6 +350,8 @@ class StatementServiceTests(unittest.TestCase):
             restored = StandardizationResult.read_zip(full, member_name="custom.json")
             self.assertEqual(restored.to_summary_dict(), result.to_summary_dict())
             self.assertEqual(restored.artifact_refs, result.artifact_refs)
+            self.assertTrue(all(isinstance(item, FileResultDTO) for item in restored.file_results))
+            self.assertEqual(restored.to_summary_dict()["file_results"], payload["file_results"])
             self.assertIs(type(restored.status), type(result.status))
             restored.write_zip(again)
             with zipfile.ZipFile(full) as a, zipfile.ZipFile(again) as b:
@@ -361,6 +364,30 @@ class StatementServiceTests(unittest.TestCase):
             self.assertIsInstance(next(iter(dataset.daily_balances)).accounts[0], AccountBalanceDTO)
             with zipfile.ZipFile(data) as archive:
                 self.assertEqual(json.loads(archive.read("dataset.json")), payload["dataset"])
+
+    def test_legacy_file_results_restore_typed_defaults(self):
+        payload = json.loads((SKILL_ROOT / "services/examples/standardization_result.example.json").read_text())
+        for item in payload["file_results"]:
+            for name in ("message", "reason_code", "owner_name", "owner_account"):
+                item.pop(name, None)
+        payload["file_results"][0]["owner_account"] = "0012****3456"
+        payload["file_results"][0]["future_field"] = "ignored"
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "legacy.zip"
+            with zipfile.ZipFile(path, "w") as archive:
+                archive.writestr("standardization_result.json", json.dumps(payload))
+            result = StandardizationResult.read_zip(path)
+            item = result.file_results[0]
+            self.assertIsInstance(item, FileResultDTO)
+            self.assertEqual(item.message, "")
+            self.assertEqual(item.reason_code, "")
+            self.assertIsNone(item.owner_name)
+            self.assertEqual(item.owner_account, "0012****3456")
+            self.assertEqual(item.qc_file, payload["file_results"][0]["qc_file"])
+            self.assertEqual(set(result.to_summary_dict()["file_results"][0]), {f.name for f in fields(FileResultDTO)})
+        for invalid in (None, {}, [None], ["file"]):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                StandardizationResult(**{**payload, "file_results": invalid})
 
     def test_dataframe_and_empty_dataset_zip_round_trip(self):
         from dataclasses import replace
@@ -454,10 +481,10 @@ class StatementServiceTests(unittest.TestCase):
             self.assertEqual(result.status, "DONE")
             self.assertEqual(result.rule_snapshot["version"], rules.version)
             self.assertEqual(result.stages["stage_1"]["status"], "DONE")
-            self.assertEqual(result.file_results[0]["file_id"], "md5:test")
-            self.assertEqual(result.file_results[0]["record_count"], 42)
-            self.assertEqual(result.file_results[0]["owner_name"], "测试企业")
-            self.assertEqual(result.file_results[0]["owner_account"], "0012345678")
+            self.assertEqual(result.file_results[0].file_id, "md5:test")
+            self.assertEqual(result.file_results[0].record_count, 42)
+            self.assertEqual(result.file_results[0].owner_name, "测试企业")
+            self.assertEqual(result.file_results[0].owner_account, "0012345678")
             self.assertEqual(result.qc_client["status"], "PASS")
             self.assertEqual(result.next_action, "DELIVER")
             self.assertFalse(result.dataset)

@@ -1,6 +1,7 @@
 """流水标准化 Service DTO 的稳定导入边界。"""
 
 from .api import (
+    FileResultDTO,
     InputFile,
     ServiceError,
     StandardizationRequest,
@@ -26,6 +27,7 @@ __all__ = [
     "DailyBalanceDTO",
     "DatasetTableDTO",
     "FieldDistributionDTO",
+    "FileResultDTO",
     "InputFile",
     "LabelDistributionDTO",
     "ReviewItemDTO",

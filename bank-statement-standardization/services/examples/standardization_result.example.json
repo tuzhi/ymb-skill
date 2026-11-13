@@ -2,7 +2,7 @@
   "run_id": "20260807T095737+0800-cef40f1a",
   "status": "DONE",
   "next_action": "DELIVER",
-  "message": "全部 Pipeline、QC 和 Validator 已通过",
+  "message": "已完成2个文件的流水标准化，有1项质量提示，请查看 QC 明细",
   "client": {
     "client_name": "示例客户A",
     "client_no": null,
@@ -81,7 +81,9 @@
             "message": ""
           }
         }
-      }
+      },
+      "message": "处理完成",
+      "reason_code": ""
     },
     {
       "file_id": "md5:69535de72f68da8b88ca28e66704a366",
@@ -118,7 +120,9 @@
             "message": ""
           }
         }
-      }
+      },
+      "message": "处理完成",
+      "reason_code": ""
     }
   ],
   "stages": {

@@ -145,6 +145,8 @@ def compact_public_result(result):
         {
             "name": str(item.get("file_name") or item.get("name") or ""),
             "status": str(item.get("status") or ""),
+            "message": str(item.get("message") or ""),
+            "reason_code": str(item.get("reason_code") or ""),
         }
         for item in (
             result.get("file_results") or result.get("failed_files") or ()
@@ -175,13 +177,19 @@ def public_result(result, run_dir, *, stage_results=None, attempts=None):
             f"[REPAIR][NEED_REPAIR] run_id={request.run_id} attempt={request.attempt}",
             file=sys.stderr,
         )
+        file_summaries = {
+            item.get("file_name", item.get("name")): item
+            for item in (result.get("file_results") or
+                         (result.get("result") or {}).get("failed_files") or [])
+            if isinstance(item, dict)
+        }
         failed_files = [
             {
                 "name": str(item.get("name") or ""),
                 "status": str(item.get("status") or "ERROR"),
                 "input_ref": str(item.get("input_ref") or ""),
                 "reason_code": str(item.get("reason_code") or ""),
-                "message": str(item.get("message") or ""),
+                "message": str(file_summaries.get(item.get("name"), item).get("message") or ""),
             }
             for item in request.failed_files
             if isinstance(item, dict)

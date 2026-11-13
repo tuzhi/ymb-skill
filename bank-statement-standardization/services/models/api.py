@@ -50,6 +50,29 @@ class StandardizationRequest:
 
 
 @dataclass(frozen=True)
+class FileResultDTO:
+    """一个输入文件的公开结果；摘要与 QC 明细分开，账号始终保留为字符串。"""
+
+    file_id: str  # 输入文件内容标识，关联原始文件。
+    file_name: str  # 原始输入文件名。
+    status: str  # 文件处理状态：PENDING / DONE / BLOCKED / ERROR。
+    message: str = ""  # 中文摘要；旧报文缺失时为空，不推测历史结论。
+    reason_code: str = ""  # 机器可读原因码，正常完成时为空。
+    record_count: int = 0  # 该文件解析出的交易笔数。
+    owner_name: str | None = None  # 本方名称；缺失或不唯一时为空。
+    owner_account: str | None = None  # 本方账号；保留前导零及掩码。
+    route: Mapping[str, Any] = field(default_factory=dict)  # 已识别模板、Reader、银行和账户类型。
+    qc_file: Mapping[str, Any] = field(default_factory=dict)  # 文件 QC 状态、计数及逐规则明细。
+
+    @classmethod
+    def from_mapping(cls, value: Mapping[str, Any]) -> FileResultDTO:
+        """从 JSON 文件对象恢复 DTO；兼容旧报文缺少可选字段及未来扩展字段。"""
+        if not isinstance(value, Mapping):
+            raise ValueError("file_results 元素必须是对象")
+        return cls(**{item.name: value[item.name] for item in fields(cls) if item.name in value})
+
+
+@dataclass(frozen=True)
 class StandardizationResult:
     """同步标准化的唯一公开结果；dataset 在进程内可直接持有 DataFrame。"""
 
@@ -60,7 +83,7 @@ class StandardizationResult:
     client: Mapping[str, Any]
     rule_snapshot: Mapping[str, Any]
     summary: Mapping[str, Any]
-    file_results: list[dict[str, Any]]
+    file_results: list[FileResultDTO]
     stages: Mapping[str, Any]
     qc_client: Mapping[str, Any]
     business_summary: Mapping[str, Any]
@@ -76,6 +99,12 @@ class StandardizationResult:
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "status", RunStatus(self.status))
+        if not isinstance(self.file_results, list):
+            raise ValueError("file_results 必须是对象数组")
+        object.__setattr__(self, "file_results", [
+            item if isinstance(item, FileResultDTO) else FileResultDTO.from_mapping(item)
+            for item in self.file_results
+        ])
         if not isinstance(self.dataset, StandardizationDatasetDTO):
             object.__setattr__(
                 self,

@@ -382,6 +382,8 @@ class PipelineResultAndOrchestratorTest(unittest.TestCase):
             "failed_files": [{
             "name": "加密流水.pdf",
             "status": "ERROR",
+            "message": "",
+            "reason_code": "",
             }],
         })
         self.assertNotIn("file_results", public)

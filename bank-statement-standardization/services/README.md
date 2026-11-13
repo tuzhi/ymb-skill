@@ -147,3 +147,22 @@ result = service.execute_standardization(
 每个字段仅在非空候选唯一时返回字符串；缺失、冲突或内部虚拟账号返回 `null`。
 掩码账号按原文保留，不补造数字。多账号文件的 `owner_account` 为 `null`，不可当成单账户文件。
 旧报文可能没有这两个字段，读取方应按可选字段处理。
+
+
+## 对外状态与消息
+
+上游默认展示顶层和 `file_results[]` 各自的 `status/message`。
+顶层 `message` 汇总任务结果；文件 `message` 优先说明解析异常，否则概括硬 QC 阻断或软 QC 提示条数。
+文件新增 `message`、`reason_code` 两个可选兼容字段；程序分支仍使用 `reason_code/next_action`，不要解析中文文案。
+`qc_file.rules`、`qc_client.customer_rules` 保留完整规则、级别、是否通过和原始说明，不拼接到摘要。
+失败或待处理文件没有 QC 记录时，`qc_file.status=RUNNING` 表示尚无完成的检查结果，不能视作 PASS。
+CLI 失败列表透传相同文件摘要；Repair 调度不覆盖摘要为内部错误。
+旧的 `error`、`stages`、`summary.warnings` 保留兼容，供诊断或明细展示，不作为另一份顶层结论。
+
+
+`file_results` 的 Python 类型为 `list[FileResultDTO]`，通过 `from services import FileResultDTO` 导入。
+Python 访问方式改为 `result.file_results[0].message`（不再使用字典下标）；
+`to_summary_dict()` 与 `write_zip()` 仍输出原来的 JSON 对象数组，`read_zip()` 恢复为 DTO。
+旧报文缺少 `message/reason_code` 时默认空字符串，缺少本方名称/账号时为 `None`；未知扩展字段忽略。
+Java 使用 `List<StandardizationResult.FileResultDTO>`，读 ZIP 后可直接访问 `.message`、`.owner_account`。
+`route`、`qc_file` 本次保留映射结构；`write_dataset/read_dataset` 的六张表及其格式不变。

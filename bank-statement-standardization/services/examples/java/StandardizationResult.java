@@ -33,7 +33,7 @@ public class StandardizationResult {
     public Map<String, Object> client;
     public Map<String, Object> rule_snapshot;
     public Map<String, Object> summary;
-    public List<Map<String, Object>> file_results;
+    public List<FileResultDTO> file_results;
     public Map<String, Object> stages;
     public Map<String, Object> qc_client;
     public Map<String, Object> business_summary;
@@ -47,6 +47,20 @@ public class StandardizationResult {
     public String context_ref = "";
     public int contract_version = 1;
     public String error;
+
+    /** 单个输入文件的结果，与 Python FileResultDTO 及 JSON 字段一一对应。 */
+    public static class FileResultDTO {
+        public String file_id; // 输入文件内容标识。
+        public String file_name; // 原始文件名。
+        public String status; // PENDING / DONE / BLOCKED / ERROR。
+        public String message = ""; // 中文摘要，兼容旧报文缺失。
+        public String reason_code = ""; // 机器可读原因码。
+        public int record_count = 0; // 解析交易笔数。
+        public String owner_name; // 本方名称，缺失或不唯一为 null。
+        public String owner_account; // 字符串账号，保留前导零和掩码。
+        public Map<String, Object> route = Map.of(); // 模板、Reader、银行、账户类型。
+        public Map<String, Object> qc_file = Map.of(); // QC 状态、计数及完整规则明细。
+    }
 
     private static final ObjectMapper MAPPER = new ObjectMapper()
             .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
@@ -70,6 +84,10 @@ public class StandardizationResult {
         }
         if (result.artifact_refs == null || result.artifact_refs.stream().anyMatch(java.util.Objects::isNull)) {
             throw new IOException("artifact_refs 必须是字符串数组");
+        }
+        if (result.file_results.stream().anyMatch(item -> item == null
+                || item.file_id == null || item.file_name == null || item.status == null)) {
+            throw new IOException("file_results 元素必须包含 file_id、file_name、status");
         }
         result.dataset.validate();
         return result;
