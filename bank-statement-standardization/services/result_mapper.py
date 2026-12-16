@@ -7,6 +7,7 @@ from typing import Any, Mapping
 from runtime.models import PipelineExecutionResult
 from runtime.models.skill_result import NextAction, RunStatus
 
+from .error_messages import FAILURE_MESSAGES, file_error_message
 from .models import (
     FieldDistributionDTO,
     FileResultDTO,
@@ -49,32 +50,17 @@ def _qc_contract(
     return {"status": status, "summary": summary, rules_key: normalized}
 
 
-# 对外摘要只解释业务原因；原始异常继续保留在运行诊断中。
-_FILE_FAILURE_MESSAGES = {
-    "INPUT_PASSWORD_REQUIRED": "文件需要密码，请提供密码",
-    "INPUT_PASSWORD_INVALID": "文件密码不正确，请重新提供",
-    "INPUT_SOURCE_INVALID": "文件格式不支持或无可解析内容",
-    "ZERO_TRANSACTION_STATEMENT": "本期无交易记录",
-    "ROUTE_UNMATCHED": "未匹配流水模板",
-    "ROUTE_AMBIGUOUS": "匹配到多个流水模板，无法唯一识别",
-    "READER_FAILED": "文件读取失败",
-    "TRANSFORM_FAILED": "流水数据转换失败",
-    "MAPPING_FAILED": "流水字段映射失败",
-    "VALIDATION_FAILED": "流水数据校验未通过",
-}
-
-
 def _file_message(record, qc_file):
     """异常优先于 QC；QC 仅汇总条数，完整原因仍由规则明细承载。"""
     status = record.get("status")
     reason = record.get("reason_code")
-    if status in {"ERROR", "BLOCKED"} and reason in _FILE_FAILURE_MESSAGES:
-        return _FILE_FAILURE_MESSAGES[reason]
+    if status in {"ERROR", "BLOCKED"} and reason in FAILURE_MESSAGES:
+        return FAILURE_MESSAGES[reason]
     counts = qc_file["summary"]
     if counts["hard_failed"]:
         return f"有{counts['hard_failed']}项质量检查未通过，无法交付"
     if status in {"ERROR", "BLOCKED"}:
-        return str(record.get("message") or "文件处理失败，请查看诊断信息")
+        return file_error_message(str(record.get("message") or ""), str(record.get("name") or ""))
     if status != "DONE":
         return "文件尚未处理完成"
     if counts["soft_failed"]:
@@ -98,8 +84,8 @@ def _task_message(execution, files, summary, qc_client):
     if qc_client["summary"]["hard_failed"]:
         return "客户级质量检查未通过，暂未生成交付物；请查看客户 QC 明细"
     reason = execution.run_result.get("reason_code")
-    if reason in _FILE_FAILURE_MESSAGES:
-        return _FILE_FAILURE_MESSAGES[reason]
+    if reason in FAILURE_MESSAGES:
+        return FAILURE_MESSAGES[reason]
     return "流水标准化未完成，请查看诊断信息"
 
 

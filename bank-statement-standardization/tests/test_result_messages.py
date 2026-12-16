@@ -12,6 +12,23 @@ from services.result_mapper import build_standardization_result
 
 
 class ResultMessageTests(unittest.TestCase):
+    def test_external_file_errors_are_localized_without_changing_diagnostics(self):
+        for raw, expected in [
+            ('Workbook is encrypted', '已加密'),
+            ('Record not found', '加密记录'),
+            ("'Book' object has no attribute 'properties'", '工作簿属性'),
+            ('Bad CRC-32 for file internal.xml', '完整性'),
+            ('Unrecognized internal exception', '诊断信息'),
+        ]:
+            with self.subTest(raw=raw):
+                record = dict(name='test.xls', status='ERROR', reason_code='UNKNOWN', message=raw)
+                result = self.result(record=record, reason='UNKNOWN')
+                item = result.file_results[0]
+                self.assertIn(expected, item.message)
+                self.assertEqual(item.reason_code, 'UNKNOWN')
+                self.assertEqual(record['message'], raw)
+                self.assertNotIn(raw, item.message)
+
     def result(self, status='ERROR', record=None, rules=None, customer=None, reason='ROUTE_UNMATCHED'):
         return build_standardization_result(PipelineExecutionResult(
             exit_code=0 if status == 'DONE' else 1, run_id='test', client_name='客户',
@@ -20,6 +37,17 @@ class ResultMessageTests(unittest.TestCase):
             stages={}, qc={'files': {'md5:a': rules or {}}, 'customer': customer or {}},
             run_result={'next_action': 'DELIVER' if status == 'DONE' else 'NEED_REPAIR', 'reason_code': reason, 'message': 'Stage 1异常'},
         ), 'v1')
+
+    def test_localization_only_changes_file_message(self):
+        def summary(raw):
+            record = dict(name='a.pdf', status='ERROR', reason_code='UNKNOWN', message=raw)
+            return self.result(record=record, reason='UNKNOWN').to_summary_dict()
+
+        original = summary('PDF 原始中文提示')
+        localized = summary('Record not found')
+        self.assertEqual(original['file_results'][0].pop('message'), 'PDF 原始中文提示')
+        self.assertIn('文件记录', localized['file_results'][0].pop('message'))
+        self.assertEqual(original, localized)
 
     def test_failure_reasons_and_unexecuted_qc(self):
         for code, text in [('INPUT_PASSWORD_REQUIRED', '需要密码'), ('INPUT_PASSWORD_INVALID', '密码不正确'), ('ROUTE_UNMATCHED', '未匹配'), ('MAPPING_FAILED', '字段映射')]:
