@@ -1771,7 +1771,7 @@ class PdfRouterDecisionTests(unittest.TestCase):
         self.assertEqual(result["decision"], "matched")
         self.assertEqual(
             result["fingerprint_id"],
-            "md5:9ed6b5da599ca9b97406e7dc137d1e9f",
+            "md5:e7033b755e3841befaf4f6d6e85fae77",
         )
         self.assertEqual(result["bank"], "中国农业银行")
         self.assertEqual(result["account_type"], "对公")
@@ -1785,6 +1785,16 @@ class PdfRouterDecisionTests(unittest.TestCase):
             {
                 "field": "本方账户",
                 "pattern": r"账户号[:：]\s*([0-9-]+)",
+            },
+            {
+                "field": "本方名称",
+                "pattern": r"户名[:：]\s*(\S+有限公)\s+起止日期[:：][^\n]*\n币种[:：]人民币\s+[0-9]{15}\s+司\s+[0-9]{1,2}日",
+                "template": "{value}司",
+            },
+            {
+                "field": "本方账户",
+                "pattern": r"账号[:：]\s*14-\s+户名[:：][^\n]*\n币种[:：]人民币\s+([0-9]{15})\s+",
+                "template": "14-{value}",
             },
         ])
 
@@ -1813,7 +1823,7 @@ class PdfRouterDecisionTests(unittest.TestCase):
         target = next(
             probe
             for probe in probes
-            if probe["fingerprint_id"] == "md5:9ed6b5da599ca9b97406e7dc137d1e9f"
+            if probe["fingerprint_id"] == "md5:e7033b755e3841befaf4f6d6e85fae77"
         )
         self.assertEqual(target["reader_id"], "pdfplumber_line_table")
         self.assertEqual(

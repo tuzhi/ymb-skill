@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT.parent / "ymb-standardization-core/src"), str(ROOT / "tools/qa")]
 from _paths import DATA_ROOT
 from _pdf_route_test_helper import match_pdf_route
+from ymb_standardization_core.core import sniff_account_info
 from ymb_standardization_core.readers.routing.rule_loader import load_pdf_route_rules
 from ymb_standardization_core.readers.pdf_input import read_pdf_rows
 
@@ -21,12 +22,27 @@ standardize = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(standardize)
 
 NEW_ID = "md5:96a5d6a5ca85d1557e806806fb1ce869"
-OLD_ID = "md5:9ed6b5da599ca9b97406e7dc137d1e9f"
+OLD_ID = "md5:e7033b755e3841befaf4f6d6e85fae77"
 HEADERS = ["交易时间", "收入金额", "支出金额", "账户余额", "对方账号", "对方户名", "对方开户行", "摘要"]
 SOURCE = DATA_ROOT / "testdata2/胡新梅/56566870497e3427a79cd11e289a7331.pdf"
 
 
 class AbcHistoryDetailTests(unittest.TestCase):
+    def test_compact_wrapped_owner_and_account(self):
+        rule = next(r for r in load_pdf_route_rules() if r.id == OLD_ID)
+        text = (
+            "账户明细\n账号:14- 户名:示例科技有限公 起止日期: 2026年02月01日 - 2026年08月\n"
+            "币种:人民币\n012345678901234 司 19日"
+        )
+        def extract(header):
+            return sniff_account_info([], 0, header, preamble_extractors=rule.preamble_extractors)
+
+        info = extract(text)
+        self.assertEqual(info["本方名称"], "示例科技有限公司")
+        self.assertEqual(info["本方账户"], "14-012345678901234")
+        self.assertFalse(extract(text.replace(" 司 ", " "))["本方名称"])
+        self.assertFalse(extract(text.replace("14-", "15-"))["本方账户"])
+
     def test_fingerprint_requires_title_metadata_style_and_all_columns(self):
         text = "账户历史明细 账号: 户名: 币种: " + " ".join(HEADERS)
         context = {

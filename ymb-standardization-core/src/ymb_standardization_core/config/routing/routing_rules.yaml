@@ -841,7 +841,7 @@
   reader_options:
     source_order: descending
   reader_id: pdfplumber_table
-- id: md5:9ed6b5da599ca9b97406e7dc137d1e9f
+- id: md5:e7033b755e3841befaf4f6d6e85fae77
   file_type: pdf
   bank: 中国农业银行
   account_type: 对公
@@ -860,6 +860,13 @@
       pattern: '账户名称[:：]\s*(.+?)\s+币种[:：]'
     - field: 本方账户
       pattern: '账户号[:：]\s*([0-9-]+)'
+    # 分栏换行时，账号主体、户名末字和结束日同处续行。仅在原文可核实时补全。
+    - field: 本方名称
+      pattern: '户名[:：]\s*(\S+有限公)\s+起止日期[:：][^\n]*\n币种[:：]人民币\s+[0-9]{15}\s+司\s+[0-9]{1,2}日'
+      template: '{value}司'
+    - field: 本方账户
+      pattern: '账号[:：]\s*14-\s+户名[:：][^\n]*\n币种[:：]人民币\s+([0-9]{15})\s+'
+      template: '14-{value}'
     columns:
       all:
         交易时间: 交易时间
