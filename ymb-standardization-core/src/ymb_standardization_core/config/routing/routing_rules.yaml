@@ -2584,7 +2584,7 @@
         余额: 账户余额
         个性化信息: null
   reader_id: openpyxl_grid
-- id: md5:80cef9ff74ff00bc7456358111a6adf2
+- id: md5:c46a374e5f798e5e892490ebd0bd36be
   file_type: excel
   bank: 未识别
   account_type: 对公
@@ -2620,7 +2620,8 @@
         附言: 账户方附言
         余额: 账户余额
         转入金额: 收入金额
-        发生额: 交易金额
+        # 发生额可因负数转出而带负号，仅用于识别列，方向按转入减转出计算。
+        发生额: null
         转出金额: 支出金额
   reader_id: openpyxl_grid
 - id: md5:39d6c4d498802b40f8a4eef053adfc86

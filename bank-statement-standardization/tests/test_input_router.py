@@ -5,6 +5,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from decimal import Decimal
 from unittest import mock
 
 import yaml
@@ -488,6 +489,18 @@ class InputRouterTests(unittest.TestCase):
         self.assertEqual(result.route_info["decision"], "matched")
         self.assertEqual(result.route_info["bank"], "未识别")
         self.assertEqual(result.route_info["account_type"], "对公")
+
+    def test_historydetail_negative_transfer_out_preserves_split_amounts(self):
+        excel = TESTDATA_ROOT / "共青极兔" / "2025年1月.xlsx"
+        if not excel.exists():
+            self.skipTest("本地未提供含负数转出的 HISTORYDETAIL 样本")
+        with tempfile.TemporaryDirectory() as tmp:
+            _, _, _, rows = core.standardize(str(excel), out_dir=tmp, return_dataframe=True)
+        amounts = {int(row): Decimal(str(value)) for row, value in zip(rows["来源行号"], rows["交易金额"])}
+        self.assertEqual(len(rows), 60)
+        self.assertEqual(amounts[4], Decimal("-60000"))
+        self.assertEqual(amounts[29], Decimal("4033.33"))
+        self.assertEqual(sum(amounts.values()), Decimal("5904.24"))
 
     def test_historydetail_transfer_in_out_excel_route_does_not_infer_bank(self):
         module = load_input_router()
