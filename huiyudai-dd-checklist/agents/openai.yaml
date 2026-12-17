@@ -1,0 +1,13 @@
+interface:
+  display_name: 惠裕贷极简尽调任务清单
+  short_description: 兼容2026《惠裕贷·经营管理办法》并拉齐九大“一行一策”调查标准，面向熟客11业态与库外制造/批发/零售/服务/科技生成8–12条泰隆版任务单
+  default_prompt: 用 $huiyudai-dd-checklist 根据这户客户的行业（含不在过往案例的新业态）、主体性质、经营描述与申请金额，兼容《惠裕贷·经营管理办法》并按“一行一策”调查深度生成一份8–12条简要尽职调查任务清单。
+  icon_small: assets/icon.svg
+  icon_large: assets/icon.svg
+policy:
+  products:
+  - chatgpt
+  - codex
+  - api
+  - atlas
+  allow_implicit_invocation: true
