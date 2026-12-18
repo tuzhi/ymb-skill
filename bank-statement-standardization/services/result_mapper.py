@@ -7,6 +7,8 @@ from typing import Any, Mapping
 from runtime.models import PipelineExecutionResult
 from runtime.models.skill_result import NextAction, RunStatus
 
+from ymb_standardization_core.readers.input_router import SHEET_ERRORS
+
 from .error_messages import FAILURE_MESSAGES, file_error_message
 from .models import (
     FieldDistributionDTO,
@@ -54,6 +56,8 @@ def _file_message(record, qc_file):
     """异常优先于 QC；QC 仅汇总条数，完整原因仍由规则明细承载。"""
     status = record.get("status")
     reason = record.get("reason_code")
+    if status == "BLOCKED" and reason == "INPUT_SOURCE_INVALID" and record.get("message") in SHEET_ERRORS.values():
+        return record["message"]
     if status in {"ERROR", "BLOCKED"} and reason in FAILURE_MESSAGES:
         return FAILURE_MESSAGES[reason]
     counts = qc_file["summary"]

@@ -80,6 +80,12 @@ class SourceFormatQualityError(Exception):
         self.route_info = dict(route_info or {})
 
 
+class SheetMergeError(SourceFormatQualityError):
+    """多张流水工作表无法安全合并，由用户按工作表拆分后再提交。"""
+
+    code = "SHEET_MERGE_BLOCKED"
+
+
 class YamlRouteRequiredError(SourceFormatQualityError):
     """原始流水未唯一命中已发布 YAML，不允许进入正式标准化。"""
 
@@ -616,7 +622,7 @@ def infer_transaction_time_precision(data_rows, date_cols, time_cols, route_info
 # ---- 原始文件读取（统一成 list[list]） ----------------------------------------
 def read_rows_excel(path, open_password=None, all_sheets_same_layout=False,
                     all_sheets=False, selected_sheet=None, routing_contexts=None):
-    """返回 (sheet名, rows:list[list])；按路由配置可合并同表头的多个 sheet。"""
+    """返回工作表网格。多表合并只允许通过 read_rows 的逐表路由校验。"""
     from ymb_standardization_core.readers.input_router import _maybe_decrypted_office_file
 
     with _maybe_decrypted_office_file(path, open_password=open_password) as source:
@@ -647,7 +653,7 @@ def read_rows_excel(path, open_password=None, all_sheets_same_layout=False,
 
 def _read_rows_excel_source(source, all_sheets_same_layout=False,
                             all_sheets=False, selected_sheet=None, routing_contexts=None):
-    """读取网格；可返回全部工作表供 Router 裁决，或合并已选模板的同构表。"""
+    """读取网格，可返回全部工作表供 Router 裁决。"""
     from ymb_standardization_core.readers.input_router import _excel_context, _xlsx_application
 
     engine_kwargs = {"formatting_info": True} if str(source).lower().endswith(".xls") and routing_contexts is not None else {}
@@ -673,28 +679,8 @@ def _read_rows_excel_source(source, all_sheets_same_layout=False,
             if not all_sheets_same_layout or len(populated) == 1:
                 return first_sheet, first_rows
 
-            first_header_idx, _ = find_header_row(first_rows)
-            if first_header_idx is None:
-                return first_sheet, first_rows
-            first_signature = tuple(_norm(value) for value in first_rows[first_header_idx])
-            compatible = []
-            for sheet, rows in populated:
-                header_idx, _ = find_header_row(rows)
-                if header_idx is None:
-                    continue
-                signature = tuple(_norm(value) for value in rows[header_idx])
-                if signature == first_signature:
-                    compatible.append((sheet, rows, header_idx))
-            if len(compatible) <= 1:
-                return first_sheet, first_rows
-
-            source_marker = "__原始工作表行号"
-            combined = [list(row) + [None] for row in first_rows[:first_header_idx]]
-            combined.append(list(first_rows[first_header_idx]) + [source_marker])
-            for sheet, rows, header_idx in compatible:
-                for row_number, row in enumerate(rows[header_idx + 1:], start=header_idx + 2):
-                    combined.append(list(row) + [f"{sheet}!{row_number}"])
-            return "；".join(sheet for sheet, _, _ in compatible), combined
+            # 裸网格没有逐表路由证据，不能绕过 Router 直接合并。
+            raise SheetMergeError("多个工作表必须先通过模板和本方账号校验")
         sheet = xl.sheet_names[0]
         df = xl.parse(sheet, header=None, dtype=str)
         rows = df.where(pd.notnull(df), None).values.tolist()
@@ -801,7 +787,8 @@ def read_rows(path, route_rules=None, open_password=None):
     from ymb_standardization_core.readers import input_router
 
     hints = {"open_password": open_password} if open_password else {}
-    input_router.configure_readers(read_rows_excel, read_rows_csv, NotABankStatement)
+    input_router.configure_readers(read_rows_excel, read_rows_csv, NotABankStatement,
+                                   excel_merger=_merge_statement_sheets)
     selected_rules = route_rules
     if route_rules is not None and hasattr(route_rules, "pdf_rules"):
         selected_rules = (
@@ -892,6 +879,62 @@ def sniff_account_info(rows, header_idx, preamble="", preamble_mapping=None,
         template = str(extractor.get("template") or "").strip()
         info[field] = template.format(value=value) if template else value
     return info
+
+
+def _merge_statement_sheets(decisions, contexts):
+    """仅允许同表头且每张表独立给出同一完整本方账号的流水合并。"""
+    checked = []
+    accounts = set()
+    signature = None
+    for sheet, rows, route in decisions:
+        idx, _ = find_header_row(rows)
+        if idx is None:
+            return "sheet_layout_mismatch", []
+        header = tuple(_norm(c or "") for c in rows[idx])
+        if signature is not None and header != signature:
+            return "sheet_layout_mismatch", []
+        signature = header
+        mapping = route.get("column_mapping") or {}
+        # Excel 数值单元格超过 15 位可能已经舍入，不能以相同的舍入结果证明同一账号。
+        if any(n <= idx for n in contexts[sheet].get("long_numeric_rows", ())):
+            return "sheet_account_missing", []
+        account = sniff_account_info(
+            rows, idx, "", route.get("preamble_mapping"), route.get("preamble_extractors"), mapping,
+        )["本方账户"]
+        # 仅信任本表抬头，禁止从表名、对手账号、尾号或其他工作表推断。
+        if not re.fullmatch(r"[0-9]+(?:[ -][0-9]+)*", account) or sum(c.isdigit() for c in account) < 6:
+            return "sheet_account_missing", []
+        accounts.add(account)
+        # 同一抬头中若列出多个账号，不能只采信首个匹配项。
+        labels = set(SYNONYMS["本方账户"])
+        labels.update(k for k, v in mapping.items() if v == "本方账户")
+        for row in rows[:idx]:
+            for i, cell in enumerate(row):
+                label, _, value = str(cell or "").replace("：", ":").partition(":")
+                if label.strip() not in labels:
+                    continue
+                value = value.strip() or next((str(v).strip() for v in row[i + 1:] if v), "")
+                if not value:
+                    return "sheet_account_missing", []
+                accounts.add(value)
+        for col, label in enumerate(header):
+            if mapping.get(label, match_field(label)) != "本方账户":
+                continue
+            for row in rows[idx + 1:]:
+                value = str(row[col] or "").strip() if col < len(row) else ""
+                if value and value != account:
+                    return "sheet_account_mismatch", []
+        checked.append((sheet, rows, idx))
+    if len(accounts) != 1:
+        return "sheet_account_mismatch", []
+
+    _, first, idx = checked[0]
+    combined = [list(row) + [None] for row in first[:idx]]
+    combined.append(list(first[idx]) + ["__原始工作表行号"])
+    for sheet, rows, idx in checked:
+        for number, row in enumerate(rows[idx + 1:], start=idx + 2):
+            combined.append(list(row) + [f"{sheet}!{number}"])
+    return "", combined
 
 
 def apply_conditional_mapping(row, header, standard_values, rules):
@@ -1397,6 +1440,14 @@ def standardize(path, out_dir=None, bank=None,
             open_password=open_password,
         )
     route_info = dict(route_info or {})
+
+    if file_kind == "excel" and route_info.get("decision") == "ambiguous":
+        from ymb_standardization_core.readers.input_router import SHEET_ERRORS
+
+        reason = route_info.get("reason")
+        if reason in SHEET_ERRORS:
+            raise SheetMergeError(SHEET_ERRORS[reason], route_info=route_info)
+        raise YamlRouteRequiredError("匹配到多个流水模板，无法唯一识别", route_info=route_info)
 
     if route_info.get("decision") == "matched_incomplete":
         missing = [

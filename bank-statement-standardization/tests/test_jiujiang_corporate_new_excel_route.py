@@ -68,9 +68,81 @@ class JiujiangCorporateNewExcelRouteTests(unittest.TestCase):
         ):
             result = input_router.read_rows("test.xlsx")
         self.assertEqual(result.route_info["decision"], "ambiguous")
+        self.assertEqual(result.route_info["reason"], "multiple_statement_sheets")
         self.assertEqual(result.rows, [])
         self.assertEqual([c["sheet"] for c in result.route_info["candidates"]],
                          ["明细1", "明细2"])
+        with mock.patch.object(input_router, "read_rows", return_value=result):
+            with self.assertRaisesRegex(standardize.SheetMergeError, "当前模板不支持合并"):
+                standardize.standardize("test.xlsx")
+
+    def test_sheet_account_gate_and_source_rows(self):
+        from openpyxl import Workbook
+
+        def write_sheet(ws, account):
+            ws.append(["查询账号", account])
+            for label in ("总笔数", "查询时间范围", "借方发生总笔数", "贷方发生总笔数"):
+                ws.append([label, "1"])
+            ws.append(["交易流水号", "交易时间", "交易子账号序号", "收入(元)", "支出(元)", "余额(元)",
+                       "对方账号", "对方子账号序号", "对方户名", "对方开户行", "摘要", "渠道标志", "交易用途", "备注"])
+            ws.append(["abc", "2026-01-01 01:02:03", None, "10", None, "20", "999999999999"])
+
+        account = "001234567890123456"
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "test.xlsx"
+            book = Workbook()
+            write_sheet(book.active, account)
+            other = book.create_sheet("B")
+            write_sheet(other, account)
+            book.save(path)
+            _, _, rows, route = standardize.read_rows(str(path))
+            self.assertEqual(route["decision"], "matched")
+            self.assertEqual([r[-1] for r in rows[-2:]], ["Sheet!7", "B!7"])
+            for value, reason in [
+                ("991234567890123456", "sheet_account_mismatch"),
+                (None, "sheet_account_missing"), ("****3456", "sheet_account_missing"),
+                ("3456", "sheet_account_missing"), ("1.234E+16", "sheet_account_missing"),
+            ]:
+                with self.subTest(value=value):
+                    other["B1"] = value
+                    book.save(path)
+                    with self.assertRaises(standardize.SheetMergeError) as caught:
+                        standardize.standardize(str(path), out_dir=tmp)
+                    self.assertEqual(caught.exception.reason, input_router.SHEET_ERRORS[reason])
+                    self.assertFalse(list(Path(tmp).glob("*.csv")))
+            other["B1"] = account
+            other["C7"] = "889900123456789012"
+            book.save(path)
+            self.assertEqual(standardize.read_rows(str(path))[3]["reason"], "sheet_account_mismatch")
+            other["C7"] = None
+            for sheet in book:
+                sheet["B1"] = 123456789012345678
+            book.save(path)
+            self.assertEqual(standardize.read_rows(str(path))[3]["reason"], "sheet_account_missing")
+            for sheet in book:
+                sheet["B1"] = account
+            other["O6"] = "额外列"
+            book.save(path)
+            self.assertEqual(standardize.read_rows(str(path))[3]["reason"], "sheet_layout_mismatch")
+
+    def test_cuixuan_two_sheets_match_pdf(self):
+        from collections import Counter
+
+        source = DATA_ROOT / "testdata/萃选对公流水/萃选基本户九江银行4231.xlsx"
+        if not source.exists() or not source.with_suffix(".pdf").exists():
+            self.skipTest("本地未提供九江银行多工作表及配套 PDF")
+        def keys(rows):
+            return Counter((r["交易时间"], Decimal(r["交易金额"]), Decimal(r["账户余额"])) for r in rows)
+        with tempfile.TemporaryDirectory() as tmp:
+            result = []
+            for path in (source, source.with_suffix(".pdf")):
+                csv_path, _, _ = standardize.standardize(str(path), out_dir=tmp)
+                with open(csv_path, encoding="utf-8-sig") as stream:
+                    result.append(list(csv.DictReader(stream)))
+            excel, pdf = result
+            self.assertEqual(Counter(r["来源行号"].split("!")[0] for r in excel),
+                             {"SheetJS": 105, "SheetJS (2)": 62})
+            self.assertEqual(keys(excel), keys(pdf))
 
     def test_local_statement_matches_the_17_column_poi_export(self):
         if not SAMPLE.exists():

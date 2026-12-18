@@ -27,13 +27,22 @@ from ymb_standardization_core.transforms import (
 )
 
 
+SHEET_ERRORS = {
+    "multiple_statement_sheets": "检测到多个流水工作表，当前模板不支持合并，请拆分后上传",
+    "sheet_layout_mismatch": "流水工作表格式不一致或模板无法确认，请拆分后上传",
+    "sheet_account_missing": "无法确认每个流水工作表的完整本方账号，请拆分后上传",
+    "sheet_account_mismatch": "流水工作表的本方账号不一致，请按账户拆分后上传",
+}
+
+_excel_merger = None
 _excel_reader = None
 _unsupported_error = RuntimeError
 
 
-def configure_readers(excel_reader, csv_reader=None, unsupported_error=RuntimeError):
+def configure_readers(excel_reader, csv_reader=None, unsupported_error=RuntimeError, *, excel_merger=None):
     """注册 core 中已有的 reader，避免 router 反向依赖标准化主流程。"""
-    global _excel_reader, _unsupported_error
+    global _excel_reader, _unsupported_error, _excel_merger
+    _excel_merger = excel_merger
     _excel_reader = excel_reader
     _unsupported_error = unsupported_error
 
@@ -232,6 +241,8 @@ def _add_xlsx_context(path, context, open_password=None, workbook=None, applicat
         for cell in row:
             if cell.value in (None, ""):
                 continue
+            if isinstance(cell.value, (int, float)) and abs(cell.value) >= 10**15:
+                context.setdefault("long_numeric_rows", set()).add(cell.row)
             context["styles"].append({
                 "text": str(cell.value).strip(),
                 "font": cell.font.name or "",
@@ -267,6 +278,8 @@ def _add_xls_context(path, context, open_password=None, workbook=None):
             value = sheet.cell_value(r, c)
             if value in (None, ""):
                 continue
+            if isinstance(value, (int, float)) and abs(value) >= 10**15:
+                context.setdefault("long_numeric_rows", set()).add(r + 1)
             try:
                 xf = book.xf_list[sheet.cell_xf_index(r, c)]
                 font = book.font_list[xf.font_index]
@@ -376,27 +389,29 @@ def read_rows(path, hints=None, route_rules=None):
             context = contexts.get(sheet)
             if context is None:
                 context = _excel_context(path, rows, sheet, open_password=open_password)
+                contexts[sheet] = context
             route = route_excel(rows, sheet, context=context, rules=route_rules)
             decisions.append((sheet, rows, route))
         candidates = [item for item in decisions if item[2].get("decision") != "unmatched"]
         sheet, rows, route_info = (candidates or decisions)[0]
-        if len(candidates) > 1 and not (
-            route_info.get("multi_sheet_same_layout")
-            and all(item[2].get("fingerprint_id") == route_info.get("fingerprint_id")
-                    and item[2].get("decision") == "matched" for item in candidates)
-        ):
-            return ReadResult(kind="excel", preamble="", rows=[], route_info=RouteDecision({
-                "decision": "ambiguous", "reader_id": "none", "file_type": "excel",
-                "fingerprint_id": "", "reason": "multiple_statement_sheets",
-                "candidates": [{**route, "sheet": name} for name, _, route in candidates],
-            }))
-        if route_info.get("multi_sheet_same_layout"):
-            sheet, rows = _call_excel_reader(
-                path,
-                open_password=open_password,
-                all_sheets_same_layout=True,
-                selected_sheet=sheet,
-            )
+        if len(candidates) > 1 or (len(decisions) > 1 and route_info.get("multi_sheet_same_layout")):
+            # 直接使用已裁决的网格，禁止二次按表头筛选后静默漏表、混表。
+            fingerprint = route_info.get("fingerprint_id")
+            if not fingerprint or any(
+                d.get("decision") != "matched" or d.get("fingerprint_id") != fingerprint
+                for _, _, d in decisions
+            ):
+                reason = "sheet_layout_mismatch"
+            elif not all(d.get("multi_sheet_same_layout") for _, _, d in decisions):
+                reason = "multiple_statement_sheets"
+            else:
+                reason, rows = _require_reader(_excel_merger, "excel merger")(decisions, contexts)
+            if reason:
+                return ReadResult(kind="excel", preamble="", rows=[], route_info=RouteDecision({
+                    "decision": "ambiguous", "reader_id": "none", "file_type": "excel",
+                    "fingerprint_id": "", "reason": reason,
+                    "candidates": [{**route, "sheet": name} for name, _, route in decisions],
+                }))
         rows, route_info = _finalize_rows(rows, route_info)
         return ReadResult(
             kind="excel",

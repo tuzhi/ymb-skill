@@ -3482,6 +3482,8 @@
         渠道标志: 交易渠道
         交易用途: 银行备注
         备注: 银行备注
+  reader_options:
+    multi_sheet_same_layout: true
   reader_id: openpyxl_grid
 - id: md5:ce0a73b1abee7828dd394f6decf8d16c
   file_type: excel

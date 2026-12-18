@@ -35,7 +35,8 @@ def load_input_router():
     )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    module.configure_readers(core.read_rows_excel, core.read_rows_csv, core.NotABankStatement)
+    module.configure_readers(core.read_rows_excel, core.read_rows_csv, core.NotABankStatement,
+                             excel_merger=core._merge_statement_sheets)
     return module
 
 
@@ -833,6 +834,10 @@ class InputRouterTests(unittest.TestCase):
                 result = module.read_rows(str(excel))
                 route = result.route_info
 
+                if route.get("reason") == "sheet_account_missing":
+                    self.assertFalse(result.rows)
+                    self.assertTrue(all(c["fingerprint_id"] == fingerprint_id for c in route["candidates"]))
+                    route = route["candidates"][0]
                 self.assertEqual(route["decision"], "matched")
                 self.assertEqual(route["fingerprint_id"], fingerprint_id)
                 self.assertEqual(route["bank"], "江西农商银行")

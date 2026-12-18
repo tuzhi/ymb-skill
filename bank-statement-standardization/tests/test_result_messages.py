@@ -49,6 +49,13 @@ class ResultMessageTests(unittest.TestCase):
         self.assertIn('文件记录', localized['file_results'][0].pop('message'))
         self.assertEqual(original, localized)
 
+    def test_blocked_sheet_errors_keep_specific_message(self):
+        from ymb_standardization_core.readers.input_router import SHEET_ERRORS
+
+        for message in SHEET_ERRORS.values():
+            record = dict(name="a.xlsx", status="BLOCKED", reason_code="INPUT_SOURCE_INVALID", message=message)
+            self.assertEqual(self.result(record=record).file_results[0].message, message)
+
     def test_failure_reasons_and_unexecuted_qc(self):
         for code, text in [('INPUT_PASSWORD_REQUIRED', '需要密码'), ('INPUT_PASSWORD_INVALID', '密码不正确'), ('ROUTE_UNMATCHED', '未匹配'), ('MAPPING_FAILED', '字段映射')]:
             with self.subTest(code=code):
