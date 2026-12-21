@@ -120,6 +120,21 @@ class JiujiangCorporateNewExcelRouteTests(unittest.TestCase):
             book.save(path)
             self.assertEqual(standardize.read_rows(str(path))[3]["reason"], "sheet_account_missing")
             for sheet in book:
+                sheet["B1"] = "****3456"
+            book.save(path)
+            self.assertEqual(standardize.read_rows(str(path))[3]["reason"], "sheet_account_missing")
+            for sheet in book:
+                sheet["B1"] = None
+            book.save(path)
+            _, _, rows, route = standardize.read_rows(str(path))
+            self.assertEqual(route["decision"], "matched")
+            self.assertEqual([r[-1] for r in rows[-2:]], ["Sheet!7", "B!7"])
+            _, _, _, frame = standardize.standardize(str(path), out_dir=tmp, return_dataframe=True)
+            self.assertEqual(set(frame["本方账户"]), {"未识别账户#test"})
+            book.active["B1"] = account
+            book.save(path)
+            self.assertEqual(standardize.read_rows(str(path))[3]["reason"], "sheet_account_missing")
+            for sheet in book:
                 sheet["B1"] = account
             other["O6"] = "额外列"
             book.save(path)

@@ -864,7 +864,10 @@ def sniff_account_info(rows, header_idx, preamble="", preamble_mapping=None,
             metadata_lines,
         )
         if m:
-            value = m.group(1).strip()
+            candidate = m.group(1).strip()
+            # 空账号不能跨行读入下一行的“总笔数”等列名，保留跨行的真实账号和掩码证据。
+            if field != "本方账户" or candidate.rstrip(":：") not in mappings:
+                value = candidate
         if value:
             info[field] = value
     for extractor in preamble_extractors or []:
@@ -882,7 +885,7 @@ def sniff_account_info(rows, header_idx, preamble="", preamble_mapping=None,
 
 
 def _merge_statement_sheets(decisions, contexts):
-    """仅允许同表头且每张表独立给出同一完整本方账号的流水合并。"""
+    """同表头且本方账号全部为空或全部为同一完整账号时，允许在文件内合并。"""
     checked = []
     accounts = set()
     signature = None
@@ -902,8 +905,10 @@ def _merge_statement_sheets(decisions, contexts):
             rows, idx, "", route.get("preamble_mapping"), route.get("preamble_extractors"), mapping,
         )["本方账户"]
         # 仅信任本表抬头，禁止从表名、对手账号、尾号或其他工作表推断。
-        if not re.fullmatch(r"[0-9]+(?:[ -][0-9]+)*", account) or sum(c.isdigit() for c in account) < 6:
+        if account and (not re.fullmatch(r"[0-9]+(?:[ -][0-9]+)*", account)
+                        or sum(c.isdigit() for c in account) < 6):
             return "sheet_account_missing", []
+        # 保留空值参与比较，防止一张表有账号而另一张为空时误合并。
         accounts.add(account)
         # 同一抬头中若列出多个账号，不能只采信首个匹配项。
         labels = set(SYNONYMS["本方账户"])
@@ -914,8 +919,6 @@ def _merge_statement_sheets(decisions, contexts):
                 if label.strip() not in labels:
                     continue
                 value = value.strip() or next((str(v).strip() for v in row[i + 1:] if v), "")
-                if not value:
-                    return "sheet_account_missing", []
                 accounts.add(value)
         for col, label in enumerate(header):
             if mapping.get(label, match_field(label)) != "本方账户":
@@ -926,6 +929,8 @@ def _merge_statement_sheets(decisions, contexts):
                     return "sheet_account_mismatch", []
         checked.append((sheet, rows, idx))
     if len(accounts) != 1:
+        if "" in accounts:
+            return "sheet_account_missing", []
         return "sheet_account_mismatch", []
 
     _, first, idx = checked[0]

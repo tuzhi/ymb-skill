@@ -331,15 +331,23 @@ class StandardizeReportMetadataTest(unittest.TestCase):
             self.assertEqual(image["series_family"], "nanjing_transaction_detail_biff_v1")
             self.assertEqual(image["transaction_time_precision"], precision)
 
-    def test_rural_account_detail_xls_requires_account_on_every_sheet(self):
-        for filename in ("江西赣驰2025年流水(1).xls", "江西赣驰2026年流水(2).xls"):
+    def test_rural_account_detail_xls_combines_same_layout_sheets(self):
+        samples = [
+            ("江西赣驰2025年流水(1).xls", 936, "江西赣驰10-12月流水!"),
+            ("江西赣驰2026年流水(2).xls", 718, "2026年4-5月!"),
+        ]
+        for filename, expected_rows, expected_last_sheet in samples:
             excel = TESTDATA_ROOT / "江西赣驰" / filename
             if not excel.exists():
                 self.skipTest(f"本地未提供多 Sheet 样本：{filename}")
             with self.subTest(filename=filename), tempfile.TemporaryDirectory() as tmp:
-                with self.assertRaisesRegex(standardize.SourceFormatQualityError, "完整本方账号"):
-                    standardize.standardize(str(excel), out_dir=tmp)
-                self.assertFalse(list(Path(tmp).glob("*.csv")))
+                csv_path, _json_path, report = standardize.standardize(str(excel), out_dir=tmp)
+                with open(csv_path, encoding="utf-8-sig", newline="") as f:
+                    rows = list(csv.DictReader(f))
+
+                self.assertEqual(len(rows), expected_rows)
+                self.assertTrue(report["文件画像"]["series_family"].startswith("rural_account_detail_query"))
+                self.assertTrue(any(row["来源行号"].startswith(expected_last_sheet) for row in rows))
 
     def test_yaml_source_order_precedes_auto_order_for_icbc_card_detail(self):
         excel = (

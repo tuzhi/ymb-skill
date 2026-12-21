@@ -834,10 +834,6 @@ class InputRouterTests(unittest.TestCase):
                 result = module.read_rows(str(excel))
                 route = result.route_info
 
-                if route.get("reason") == "sheet_account_missing":
-                    self.assertFalse(result.rows)
-                    self.assertTrue(all(c["fingerprint_id"] == fingerprint_id for c in route["candidates"]))
-                    route = route["candidates"][0]
                 self.assertEqual(route["decision"], "matched")
                 self.assertEqual(route["fingerprint_id"], fingerprint_id)
                 self.assertEqual(route["bank"], "江西农商银行")
